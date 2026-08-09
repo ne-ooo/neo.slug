@@ -4,26 +4,17 @@
 
 ## Why neo.slug?
 
-- **🚀 Blazing Fast**: 100-400x faster than `@sindresorhus/slugify`
-- **📦 Tiny Bundle**: ~2.3 KB gzipped (vs 7 KB for slugify)
-- **🌲 Tree-Shakeable**: Import only what you need
-- **🎯 Modern Behavior**: Matches `@sindresorhus/slugify` behavior
-- **💪 TypeScript First**: Built with TypeScript strict mode
-- **🌍 Unicode Support**: Handles German, Nordic, Polish, Czech, Turkish, and more
-- **⚙️ Flexible**: Extensive configuration options
-- **0️⃣ Zero Dependencies**: No external runtime dependencies
+- **Fast**: The package processes more than 100,000 short strings per second in the included benchmark.
+- **Small**: Subpath imports keep unused features out of compatible bundles.
+- **Tree-shakeable**: Import only the functions that you use.
+- **TypeScript-first**: The package includes declaration files and uses strict mode.
+- **Latin-script support**: The package handles common European diacritics and selected symbols.
+- **Safe defaults**: The package creates ASCII URL path segments by default.
+- **Zero dependencies**: The package has no external runtime dependencies.
 
 ## Performance
 
-Benchmark results (operations per second, higher is better):
-
-| Library               | Simple Strings    | Unicode           | camelCase         | Complex Content   |
-| --------------------- | ----------------- | ----------------- | ----------------- | ----------------- |
-| **neo.slug**          | **228,579 ops/s** | **213,166 ops/s** | **205,426 ops/s** | **171,539 ops/s** |
-| slugify               | 1,214,806 ops/s   | 1,053,443 ops/s   | 1,080,891 ops/s   | 366,818 ops/s     |
-| @sindresorhus/slugify | 1,642 ops/s       | 2,281 ops/s       | 2,217 ops/s       | 1,777 ops/s       |
-
-**neo.slug is 100-400x faster than @sindresorhus/slugify** while matching its modern behavior!
+Benchmark results depend on the runtime, hardware, options, and input text. See [BENCHMARKS.md](./BENCHMARKS.md) for the current method and results.
 
 ## Installation
 
@@ -64,14 +55,14 @@ Convert a string to a URL-safe slug.
 
 **Options:**
 
-- `separator` (string): Character to separate words (default: `'-'`)
+- `separator` (string): Empty, `-`, `.`, `_`, or `~` (default: `'-'`)
 - `lowercase` (boolean): Convert to lowercase (default: `true`)
-- `strict` (boolean): Remove all non-alphanumeric except separator (default: `false`)
+- `strict` (boolean): Remove built-in semantic symbols unless explicitly replaced (default: `false`)
 - `trim` (boolean): Trim leading/trailing separators (default: `true`)
-- `locale` (string): Locale for case conversion (default: system locale)
-- `preserve` (string[]): Characters to preserve (not treat as separators)
-- `remove` (RegExp): Regex pattern to remove characters
-- `replacements` (Record<string, string>): Custom character replacements
+- `locale` (string): Locale for lowercase conversion (default: runtime locale)
+- `preserve` (string[]): URL-safe characters to preserve: `-`, `.`, `_`, or `~`
+- `remove` (RegExp): Pattern whose matches become word boundaries
+- `replacements` (Record<string, string>): Atomic, literal character replacements
 - `custom` (function): Custom transliteration function
 
 **Returns:** URL-safe slug string
@@ -82,6 +73,7 @@ Convert a string to a URL-safe slug.
 // Separator
 slug("Hello World", { separator: "_" }); // 'hello_world'
 slug("foo bar baz", { separator: "." }); // 'foo.bar.baz'
+slug("Hello World", { separator: "" }); // 'helloworld'
 
 // Lowercase
 slug("Hello World", { lowercase: false }); // 'Hello-World'
@@ -104,8 +96,9 @@ slug("Hello*World", { remove: /[*]/g }); // 'hello-world'
 slug("foo & bar", { replacements: { "&": "n" } }); // 'foo-n-bar'
 
 // Custom transliteration
+const digitNames = ["zero", "one", "two", "three"];
 slug("foo123", {
-  custom: (str) => str.replace(/\d/g, (n) => ["zero", "one", "two"][n]),
+  custom: (str) => str.replace(/\d/g, (n) => digitNames[Number(n)] ?? ""),
 }); // 'fooonetwothree'
 ```
 
@@ -133,37 +126,55 @@ blogSlugger("Hello World", { lowercase: false }); // 'Hello-World'
 
 ### `uniqueSlug(input, checker, options?)`
 
-Generate unique slugs with automatic collision handling.
+Find an available slug candidate with automatic suffix checks.
 
 ```typescript
 import { uniqueSlug } from "@lpm.dev/neo.slug";
 
 // With a Set
-const existing = new Set(["hello-world"]);
-await uniqueSlug("Hello World", existing); // 'hello-world-2'
+const reserved = new Set(["hello-world"]);
+await uniqueSlug("Hello World", reserved); // 'hello-world-2'
+reserved.has("hello-world-2"); // true
 
 // With a function (e.g., database check)
-const checkDatabase = async (slug: string) => {
-  return await db.posts.findOne({ slug });
+const signal = AbortSignal.timeout(2_000);
+const checkDatabase = async (slug: string, signal?: AbortSignal) => {
+  return Boolean(await db.posts.findOne({ slug, signal }));
 };
-await uniqueSlug("My Post", checkDatabase); // 'my-post' or 'my-post-2', etc.
+await uniqueSlug("My Post", checkDatabase, {
+  maxAttempts: 25,
+  signal,
+}); // 'my-post' or 'my-post-2'
 
 // Synchronous version
 import { uniqueSlugSync } from "@lpm.dev/neo.slug";
-const existing = new Set(["test"]);
-uniqueSlugSync("Test", existing); // 'test-2'
+const reservedTests = new Set(["test"]);
+uniqueSlugSync("Test", reservedTests); // 'test-2'
+reservedTests.has("test-2"); // true
 ```
+
+A Set checker reserves the returned candidate in the Set. The reservation occurs without an `await` gap.
+
+A function checker does not reserve the candidate. Use a database unique constraint and retry after a constraint conflict.
+
+The default limit is 100 checks. Set `maxAttempts` to an integer from 1 through 1,000.
+
+Use `signal` to cancel the operation. The checker receives the same signal and must cancel its own database request.
+
+The functions throw an error when the input produces an empty slug.
 
 ## Unicode Support
 
-neo.slug handles Unicode characters using a hybrid approach:
+neo.slug transliterates supported Latin-script characters to ASCII. It uses this approach:
 
 - **NFD normalization** for diacritics (é → e, ñ → n, ü → u, ö → o, ä → a)
-- **Custom maps** for characters NFD doesn't handle:
+- **Custom maps** for characters that NFD does not handle:
   - Germanic: ß → ss
   - Nordic: å → aa, ø → o, æ → ae
-  - Polish: ł → l, ą → a, ć → c, ę → e, ń → n, ó → o, ś → s, ź → z, ż → z
-  - Czech: č → c, ď → d, ě → e, ň → n, ř → r, š → s, ť → t, ů → u, ž → z
+  - Polish: ł → l, ą → a, ć → c, ę → e, ń → n, ó → o
+  - Polish: ś → s, ź → z, ż → z
+  - Czech: č → c, ď → d, ě → e, ň → n, ř → r
+  - Czech: š → s, ť → t, ů → u, ž → z
   - Turkish: ı → i, ğ → g, ş → s
   - Romanian: ă → a, â → a, î → i, ș → s, ț → t
   - Vietnamese: đ → d
@@ -177,6 +188,16 @@ slug("Malmö"); // 'malmo'
 slug("Łódź"); // 'lodz'
 slug("Kraków"); // 'krakow'
 slug("Café"); // 'cafe'
+```
+
+The built-in map does not transliterate Greek, Cyrillic, Arabic, or CJK scripts. Unsupported text can produce an empty slug.
+
+Use `custom` to add a transliterator for unsupported scripts:
+
+```typescript
+slug("Hello 世界", {
+  custom: (input) => input.replace(/世界/g, "world"),
+}); // 'hello-world'
 ```
 
 ## Real-World Use Cases
@@ -210,7 +231,7 @@ const usernameSlugger = createSlugger({
   strict: true,
 });
 
-// With unique slug generation
+// Find an available profile slug candidate
 const username = await uniqueSlug("John Smith", (slug) =>
   db.users.exists({ username: slug }),
 );
@@ -222,10 +243,10 @@ const username = await uniqueSlug("John Smith", (slug) =>
 Import only what you need for optimal bundle size:
 
 ```typescript
-// Import just the core function (~2 KB)
+// Import the core function
 import { slug } from "@lpm.dev/neo.slug/slug";
 
-// Import core + advanced features (~2.5 KB)
+// Import core and advanced features
 import { slug, createSlugger, uniqueSlug } from "@lpm.dev/neo.slug";
 
 // Or use subpath imports for maximum tree-shaking
@@ -263,7 +284,7 @@ slug("Hello World", { strict: true }); // 'hello-world'
 
 ### From `@sindresorhus/slugify`
 
-neo.slug matches @sindresorhus/slugify behavior:
+neo.slug matches common `@sindresorhus/slugify` results for supported Latin-script input:
 
 ```typescript
 // Before (@sindresorhus/slugify)
@@ -281,14 +302,15 @@ slug("Café"); // 'cafe' ✓
 
 **Differences:**
 
-- neo.slug is 100-400x faster!
-- Same behavior for all common cases
+- neo.slug supports a smaller transliteration set.
+- neo.slug rejects separators that are unsafe in one URL path segment.
+- neo.slug adds `createSlugger`, `uniqueSlug`, and `uniqueSlugSync`.
 
 ## Bundle Size Comparison
 
 | Package               | Min + Gzip  | Tree-shakeable |
 | --------------------- | ----------- | -------------- |
-| **@lpm.dev/neo.slug** | **~2.3 KB** | ✅ Yes         |
+| **@lpm.dev/neo.slug** | See current build | ✅ Yes         |
 | slugify               | ~3.5 KB     | ❌ No          |
 | @sindresorhus/slugify | ~7 KB       | ❌ No          |
 
@@ -297,7 +319,8 @@ slug("Café"); // 'cafe' ✓
 Full TypeScript support with strict mode enabled:
 
 ```typescript
-import { slug, SlugOptions } from "@lpm.dev/neo.slug";
+import { slug } from "@lpm.dev/neo.slug";
+import type { SlugOptions, UniqueSlugOptions } from "@lpm.dev/neo.slug";
 
 const options: SlugOptions = {
   separator: "-",
@@ -307,6 +330,11 @@ const options: SlugOptions = {
 };
 
 const result: string = slug("Hello World", options);
+
+const uniqueOptions: UniqueSlugOptions = {
+  maxAttempts: 25,
+  signal: AbortSignal.timeout(2_000),
+};
 ```
 
 ## Browser Support

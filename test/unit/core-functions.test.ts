@@ -76,6 +76,11 @@ describe('sanitize()', () => {
     it('strict + preserve keeps alphanumeric plus preserved chars', () => {
       expect(sanitize('Hello.World!', { strict: true, preserve: ['.'] })).toBe('Hello.World')
     })
+
+    it('handles preserved astral characters by code point', () => {
+      expect(sanitize('🦄', { preserve: ['🦄'] })).toBe('🦄')
+      expect(sanitize('🦅', { preserve: ['🦄'] })).toBe('')
+    })
   })
 
   describe('remove option (regex)', () => {
@@ -162,6 +167,19 @@ describe('separateWords()', () => {
     it('preserves hyphens when listed', () => {
       expect(separateWords('hello-world', ['-'])).toContain('hello-world')
     })
+
+    it('keeps cached separator patterns isolated', () => {
+      expect(separateWords('hello.world-test', ['.']))
+        .toEqual(['hello.world', 'test'])
+      expect(separateWords('hello.world-test', ['-']))
+        .toEqual(['hello', 'world-test'])
+      expect(separateWords('hello.world-test'))
+        .toEqual(['hello', 'world', 'test'])
+      expect(separateWords('hello/world', ['/']))
+        .toEqual(['hello/world'])
+      expect(separateWords('hello\\world', ['\\']))
+        .toEqual(['hello\\world'])
+    })
   })
 
   describe('edge cases', () => {
@@ -209,14 +227,14 @@ describe('uniqueSlugSync()', () => {
     expect(result).toBe('hello_world_2')
   })
 
-  it('throws after 1000 attempts', () => {
+  it('throws after the default 100 attempts', () => {
     const existing = new Set<string>()
-    // Fill with 'a', 'a-2', ..., 'a-1000'
+    // Fill with 'a', 'a-2', ..., 'a-100'
     existing.add('a')
-    for (let i = 2; i <= 1001; i++) {
+    for (let i = 2; i <= 100; i++) {
       existing.add(`a-${i}`)
     }
-    expect(() => uniqueSlugSync('a', existing)).toThrow('1000 attempts')
+    expect(() => uniqueSlugSync('a', existing)).toThrow('100 attempts')
   })
 })
 

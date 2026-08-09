@@ -2,7 +2,7 @@
  * @lpm.dev/neo.slug - Modern URL slug generation library
  *
  * Zero dependencies, TypeScript-first, tree-shakeable
- * Modernizes the slugify ecosystem with Unicode handling, customization, and unique slug generation
+ * Creates URL-safe ASCII slugs with Latin-script transliteration and custom options
  *
  * @example
  * ```typescript
@@ -19,6 +19,7 @@ export type {
   SlugOptions,
   TransliterateOptions,
   SanitizeOptions,
+  UniqueSlugOptions,
   Slugger,
   ExistenceChecker,
 } from './types.js'

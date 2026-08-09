@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { transliterate } from '../../src/core/transliterate.js'
+import { DEFAULT_REPLACEMENTS } from '../../src/utils/constants.js'
 
 describe('transliterate()', () => {
+  it('should expose an immutable default replacement map', () => {
+    expect(Object.isFrozen(DEFAULT_REPLACEMENTS)).toBe(true)
+  })
+
   describe('diacritics (NFD normalization)', () => {
     it('should remove acute accents', () => {
       expect(transliterate('café')).toBe('cafe')
@@ -168,6 +173,24 @@ describe('transliterate()', () => {
       expect(transliterate('abc', {
         replacements: { 'a': '1', 'b': '2', 'c': '3' },
       })).toBe('123')
+    })
+
+    it('should apply custom replacements atomically', () => {
+      expect(transliterate('ab', {
+        replacements: { 'a': 'b', 'b': 'c' },
+      })).toBe('bc')
+    })
+
+    it('should treat replacement values literally', () => {
+      expect(transliterate('foo', {
+        replacements: { 'f': '$&' },
+      })).toBe('dollarandoo')
+    })
+
+    it('should reject empty replacement keys', () => {
+      expect(() => transliterate('foo', {
+        replacements: { '': 'x' },
+      })).toThrow(/must not be empty/)
     })
 
     it('should apply custom before default replacements', () => {

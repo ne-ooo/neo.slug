@@ -1,5 +1,39 @@
 import type { SanitizeOptions } from '../types.js'
-import { ALPHANUMERIC_ONLY, escapeRegex } from '../utils/constants.js'
+import {
+  ALPHANUMERIC_ONLY,
+  applyReplacements,
+  EMPTY_REPLACEMENTS,
+  escapeRegex,
+} from '../utils/constants.js'
+
+const SAFE_PRESERVE = /^[-._~]{0,4}$/
+const SANITIZE_PATTERNS = new Map<string, RegExp>()
+const EMPTY_SANITIZE_OPTIONS: SanitizeOptions = Object.freeze({})
+
+function createSanitizePattern(preserveChars: string, strict: boolean): RegExp {
+  if (strict) {
+    return ALPHANUMERIC_ONLY(preserveChars)
+  }
+
+  const escapedPreserve = escapeRegex(preserveChars)
+  return new RegExp(`[^a-zA-Z0-9 \\-${escapedPreserve}]`, 'gu')
+}
+
+function getSanitizePattern(preserveChars: string, strict: boolean): RegExp {
+  if (!SAFE_PRESERVE.test(preserveChars)) {
+    return createSanitizePattern(preserveChars, strict)
+  }
+
+  const cacheKey = `${strict ? 's' : 'n'}:${preserveChars}`
+  let pattern = SANITIZE_PATTERNS.get(cacheKey)
+
+  if (!pattern) {
+    pattern = createSanitizePattern(preserveChars, strict)
+    SANITIZE_PATTERNS.set(cacheKey, pattern)
+  }
+
+  return pattern
+}
 
 /**
  * Sanitize a string by removing/replacing unwanted characters
@@ -16,22 +50,20 @@ import { ALPHANUMERIC_ONLY, escapeRegex } from '../utils/constants.js'
  */
 export function sanitize(
   input: string,
-  options: SanitizeOptions = {}
+  options: SanitizeOptions = EMPTY_SANITIZE_OPTIONS
 ): string {
   const {
     preserve = [],
     remove,
     strict = false,
-    replacements = {},
+    replacements = EMPTY_REPLACEMENTS,
   } = options
 
   let result = input
 
   // 1. Apply custom replacements first
-  for (const [char, replacement] of Object.entries(replacements)) {
-    if (result.includes(char)) {
-      result = result.replaceAll(char, replacement)
-    }
+  if (replacements !== EMPTY_REPLACEMENTS) {
+    result = applyReplacements(result, replacements)
   }
 
   // 2. Apply remove regex if provided
@@ -42,17 +74,9 @@ export function sanitize(
   // 3. Remove unwanted characters based on mode
   const preserveChars = preserve.join('')
 
-  if (strict) {
-    // Strict mode: remove everything except a-zA-Z0-9 and preserve chars
-    const keepRegex = ALPHANUMERIC_ONLY(preserveChars)
-    result = result.replace(keepRegex, '')
-  } else {
-    // Non-strict mode: remove special characters but be more aggressive
-    // Keep only a-zA-Z0-9, space, hyphen, and preserve chars
-    const escapedPreserve = escapeRegex(preserveChars)
-    const removeRegex = new RegExp(`[^a-zA-Z0-9 \\-${escapedPreserve}]`, 'g')
-    result = result.replace(removeRegex, '')
-  }
+  // Strict mode keeps only alphanumeric and preserved characters. Non-strict
+  // mode also keeps spaces and hyphens.
+  result = result.replace(getSanitizePattern(preserveChars, strict), '')
 
   return result
 }

@@ -23,7 +23,11 @@ import { slug } from '../core/slug.js'
  * mySlugger('Hello World', { separator: '-' })  // 'hello-world'
  */
 export function createSlugger(defaultOptions: SlugOptions = {}): Slugger {
-  return (input: string, overrideOptions: SlugOptions = {}) => {
+  return (input: string, overrideOptions?: SlugOptions) => {
+    if (!overrideOptions || Object.keys(overrideOptions).length === 0) {
+      return slug(input, defaultOptions)
+    }
+
     return slug(input, { ...defaultOptions, ...overrideOptions })
   }
 }

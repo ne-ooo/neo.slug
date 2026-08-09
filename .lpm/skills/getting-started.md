@@ -1,6 +1,6 @@
 ---
 name: getting-started
-description: How to use neo.slug — slug() for URL-safe strings, createSlugger() factory with presets, uniqueSlug() for collision-free slugs (Set or async DB checker), transliterate() for Unicode-to-ASCII, separateWords() for camelCase/PascalCase splitting, options (separator, lowercase, strict, trim, locale, preserve, remove, replacements, custom), 123+ built-in character mappings, subpath imports
+description: How to use neo.slug for ASCII URL path segments, Latin-script transliteration, preset options, and available unique-slug candidates
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -13,7 +13,7 @@ globs:
 
 ## Overview
 
-neo.slug is a zero-dependency URL slug generation library. 100-400x faster than @sindresorhus/slugify, 2.3 KB gzipped, full Unicode transliteration, TypeScript-first, tree-shakeable. Handles camelCase splitting, emoji, symbols, and 123+ character mappings.
+neo.slug is a zero-dependency URL slug library. It supports Latin-script text, selected symbols, camelCase, ESM, CJS, and TypeScript.
 
 ## Quick Start
 
@@ -31,14 +31,14 @@ slug('ES6, ES7, ES8')        // 'es-6-es-7-es-8'
 
 ```typescript
 interface SlugOptions {
-  separator?: string              // Word separator (default: '-')
+  separator?: string              // Empty, '-', '.', '_', or '~' (default: '-')
   lowercase?: boolean             // Lowercase output (default: true)
   strict?: boolean                // Only a-zA-Z0-9 (default: false)
   trim?: boolean                  // Trim leading/trailing separators (default: true)
   locale?: string                 // Locale for case conversion
-  preserve?: string[]             // Characters to keep (not split on)
-  remove?: RegExp                 // Pattern to remove before processing
-  replacements?: Record<string, string>  // Custom character mappings
+  preserve?: string[]             // Characters to keep: '-', '.', '_', or '~'
+  remove?: RegExp                 // Matches become word boundaries
+  replacements?: Record<string, string>  // Atomic, literal replacements
   custom?: (input: string) => string     // Custom transliteration function
 }
 ```
@@ -70,7 +70,7 @@ slug('Hello@World')            // 'hello-at-world'
 slug('Price: $99')             // 'price-dollar-99'
 
 // Strict: only keeps a-zA-Z0-9
-slug('Hello@World', { strict: true })        // 'helloworld'
+slug('hello@world', { strict: true })        // 'helloworld'
 slug('Price: $99', { strict: true })         // 'price-99'
 ```
 
@@ -118,7 +118,7 @@ slug('Hello 世界', {
 slug('  hello  ')                           // 'hello'
 
 // Preserve leading/trailing separators
-slug('--hello--', { trim: false })          // '-hello-'
+slug('--hello--', { trim: false })          // '--hello--'
 ```
 
 ## createSlugger — Factory with Presets
@@ -139,27 +139,42 @@ const fileSlugger = createSlugger({ preserve: ['.'], lowercase: false })
 fileSlugger('My File.pdf')        // 'My-File.pdf'
 ```
 
-## uniqueSlug — Collision-Free Slugs
+## uniqueSlug — Available Slug Candidates
 
 ```typescript
 import { uniqueSlug, uniqueSlugSync } from '@lpm.dev/neo.slug'
 
-// With a Set of existing slugs
-const existing = new Set(['hello-world', 'hello-world-2'])
-await uniqueSlug('Hello World', existing)     // 'hello-world-3'
+// With a Set of reserved slugs
+const reserved = new Set(['hello-world', 'hello-world-2'])
+await uniqueSlug('Hello World', reserved)     // 'hello-world-3'
+reserved.has('hello-world-3')                 // true
 
 // With async database checker
-await uniqueSlug('My Post', async (slug) => {
-  const exists = await db.posts.findOne({ slug })
+const signal = AbortSignal.timeout(2_000)
+await uniqueSlug('My Post', async (slug, signal) => {
+  const exists = await db.posts.findOne({ slug, signal })
   return !!exists
+}, {
+  maxAttempts: 25,
+  signal,
 })
-// 'my-post' or 'my-post-2', etc.
+// 'my-post' or 'my-post-2'
 
 // Synchronous version (Set only)
-uniqueSlugSync('Hello World', existing)       // 'hello-world-3'
+uniqueSlugSync('Hello World', reserved)       // 'hello-world-4'
 ```
 
 Counter format: `base-slug`, `base-slug-2`, `base-slug-3`, ... (uses configured separator).
+
+A Set checker reserves the returned candidate without an `await` gap.
+
+A function checker does not reserve the candidate. Use a database unique constraint and retry after a constraint conflict.
+
+The default limit is 100 checks. `maxAttempts` accepts an integer from 1 through 1,000.
+
+The `signal` option cancels candidate checks. The checker must use the same signal for its database request.
+
+The function throws if the input produces an empty slug.
 
 ## transliterate — Unicode to ASCII
 
@@ -173,7 +188,9 @@ transliterate('I ♥ Dogs')       // 'I love Dogs'
 transliterate('€100')           // 'euro100'
 ```
 
-Uses NFD normalization + 123+ built-in character mappings covering German, Nordic, Polish, Czech, Turkish, Romanian, Latvian, Vietnamese, symbols, and emoji.
+The function uses NFD normalization and 88 mappings. The mappings cover selected Latin-script characters, symbols, currencies, and emoji.
+
+Greek, Cyrillic, Arabic, and CJK scripts need a custom transliteration function. Without one, these scripts can produce an empty slug.
 
 ## separateWords — Smart Word Splitting
 
@@ -206,7 +223,7 @@ Handles camelCase, PascalCase, consecutive caps (FOOBar), and number-letter boun
 ## Subpath Imports
 
 ```typescript
-// Core only (~2 KB)
+// Core only
 import { slug } from '@lpm.dev/neo.slug/slug'
 
 // Advanced features (createSlugger, uniqueSlug)
@@ -239,6 +256,6 @@ slug('Søren Kierkegaard')     // 'soren-kierkegaard'
 
 // User profiles with uniqueness
 const users = new Set<string>()
-await uniqueSlug('John Smith', users)    // 'john-smith'
-await uniqueSlug('John Smith', users)    // 'john-smith-2'
+await uniqueSlug('John Smith', users) // 'john-smith'
+await uniqueSlug('John Smith', users) // 'john-smith-2'
 ```
