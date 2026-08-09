@@ -1,106 +1,159 @@
-import type { SlugOptions, ExistenceChecker } from '../types.js'
+import type {
+  ExistenceChecker,
+  UniqueSlugOptions,
+} from '../types.js'
 import { slug } from '../core/slug.js'
 
+const DEFAULT_MAX_ATTEMPTS = 100
+const MAX_ATTEMPTS_LIMIT = 1000
+
+function getMaxAttempts(options: UniqueSlugOptions): number {
+  const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
+
+  if (
+    !Number.isSafeInteger(maxAttempts)
+    || maxAttempts < 1
+    || maxAttempts > MAX_ATTEMPTS_LIMIT
+  ) {
+    throw new RangeError('maxAttempts must be an integer from 1 through 1000')
+  }
+
+  return maxAttempts
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) {
+    return
+  }
+
+  if (signal.reason instanceof Error) {
+    throw signal.reason
+  }
+
+  const error = new Error('Slug candidate checks were aborted', {
+    cause: signal.reason,
+  })
+  error.name = 'AbortError'
+  throw error
+}
+
+function getCandidate(
+  baseSlug: string,
+  separator: string,
+  attempt: number
+): string {
+  return attempt === 1
+    ? baseSlug
+    : `${baseSlug}${separator}${attempt}`
+}
+
+function getBaseSlug(input: string, options: UniqueSlugOptions): string {
+  const baseSlug = slug(input, options)
+
+  if (baseSlug.length === 0) {
+    throw new Error('Cannot generate a slug candidate from empty or unsupported input')
+  }
+
+  return baseSlug
+}
+
+function attemptsExhausted(maxAttempts: number): Error {
+  return new Error(
+    `Could not find an available slug after ${maxAttempts} attempts`
+  )
+}
+
 /**
- * Generate a unique slug by appending a counter if needed
+ * Find an available slug candidate by appending a counter if needed.
  *
- * Checks for slug existence and appends a number if the slug already exists
+ * A Set checker reserves the returned candidate in the Set. A function checker
+ * does not reserve a candidate and requires an external uniqueness constraint.
  *
  * @param input - String to slugify
- * @param checker - Set of existing slugs or function to check existence
- * @param options - Slug options
- * @returns Unique slug (may have counter appended)
+ * @param checker - Set of reserved slugs or function to check existence
+ * @param options - Slug and candidate-check options
+ * @returns Available slug candidate (may have counter appended)
  *
  * @example
- * const existing = new Set(['hello-world'])
- * await uniqueSlug('Hello World', existing)  // 'hello-world-2'
+ * const reserved = new Set(['hello-world'])
+ * await uniqueSlug('Hello World', reserved)  // 'hello-world-2'
+ * reserved.has('hello-world-2')              // true
  *
  * @example
- * // With async database check
- * await uniqueSlug('Hello World', async (slug) => {
- *   return await db.posts.exists({ slug })
+ * // Use a database unique constraint with a function checker.
+ * await uniqueSlug('Hello World', async (slug, signal) => {
+ *   return await db.posts.exists({ slug, signal })
  * })
  */
 export async function uniqueSlug(
   input: string,
   checker: ExistenceChecker,
-  options: SlugOptions = {}
+  options: UniqueSlugOptions = {}
 ): Promise<string> {
-  const baseSlug = slug(input, options)
-
-  // Helper to check existence
-  const exists = async (candidateSlug: string): Promise<boolean> => {
-    if (checker instanceof Set) {
-      return checker.has(candidateSlug)
-    }
-    return await checker(candidateSlug)
+  // The synchronous path makes each Set check-and-add operation atomic within
+  // the current JavaScript agent. No await can split the reservation step.
+  if (checker instanceof Set) {
+    return uniqueSlugSync(input, checker, options)
   }
 
-  // Try base slug first
-  if (!await exists(baseSlug)) {
-    return baseSlug
-  }
+  const maxAttempts = getMaxAttempts(options)
+  const { signal } = options
+  const separator = options.separator ?? '-'
 
-  // Try with counter
-  const separator = options.separator || '-'
-  let counter = 2
+  throwIfAborted(signal)
+  const baseSlug = getBaseSlug(input, options)
 
-  while (true) {
-    const candidateSlug = `${baseSlug}${separator}${counter}`
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfAborted(signal)
 
-    if (!await exists(candidateSlug)) {
-      return candidateSlug
-    }
+    const candidate = getCandidate(baseSlug, separator, attempt)
+    const exists = await checker(candidate, signal)
 
-    counter++
+    throwIfAborted(signal)
 
-    // Safety limit to prevent infinite loops
-    if (counter > 1000) {
-      throw new Error('Could not generate unique slug after 1000 attempts')
+    if (!exists) {
+      return candidate
     }
   }
+
+  throw attemptsExhausted(maxAttempts)
 }
 
 /**
- * Synchronous version of uniqueSlug for Set-based checkers only
+ * Find and reserve an available slug candidate in a Set.
  *
  * @param input - String to slugify
- * @param existing - Set of existing slugs
- * @param options - Slug options
- * @returns Unique slug (may have counter appended)
+ * @param reserved - Set of reserved slugs; the function adds its result
+ * @param options - Slug and candidate-check options
+ * @returns Reserved slug candidate (may have counter appended)
  *
  * @example
- * const existing = new Set(['hello-world'])
- * uniqueSlugSync('Hello World', existing)  // 'hello-world-2'
+ * const reserved = new Set(['hello-world'])
+ * uniqueSlugSync('Hello World', reserved)  // 'hello-world-2'
+ * reserved.has('hello-world-2')            // true
  */
 export function uniqueSlugSync(
   input: string,
-  existing: Set<string>,
-  options: SlugOptions = {}
+  reserved: Set<string>,
+  options: UniqueSlugOptions = {}
 ): string {
-  const baseSlug = slug(input, options)
+  const maxAttempts = getMaxAttempts(options)
+  const { signal } = options
+  const separator = options.separator ?? '-'
 
-  // Try base slug first
-  if (!existing.has(baseSlug)) {
-    return baseSlug
-  }
+  throwIfAborted(signal)
+  const baseSlug = getBaseSlug(input, options)
 
-  // Try with counter
-  const separator = options.separator || '-'
-  let counter = 2
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfAborted(signal)
 
-  while (true) {
-    const candidateSlug = `${baseSlug}${separator}${counter}`
+    const candidate = getCandidate(baseSlug, separator, attempt)
 
-    if (!existing.has(candidateSlug)) {
-      return candidateSlug
-    }
-
-    counter++
-
-    // Safety limit
-    if (counter > 1000) {
-      throw new Error('Could not generate unique slug after 1000 attempts')
+    if (!reserved.has(candidate)) {
+      reserved.add(candidate)
+      return candidate
     }
   }
+
+  throw attemptsExhausted(maxAttempts)
 }

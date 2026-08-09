@@ -4,17 +4,17 @@
  *
  * Strategy:
  * - NFD normalization handles accented letters (é→e, ñ→n, ü→u, ö→o, ä→a, etc.)
- * - This map only includes characters that NFD doesn't handle
- * - Matches behavior of @sindresorhus/slugify (industry standard)
+ * - This map only includes characters that NFD does not handle
+ * - Focuses on selected Latin-script characters and semantic symbols
  */
-export const DEFAULT_REPLACEMENTS: Record<string, string> = {
-  // Semantic symbol replacements (industry standard)
+export const DEFAULT_REPLACEMENTS: Readonly<Record<string, string>> = Object.freeze({
+  // Semantic symbol replacements
   '&': 'and',
   '©': 'c',
   '®': 'r',
   '™': 'tm',
 
-  // BUG-5 fix: common symbols that should have readable slug representations
+  // Common symbols with readable slug representations
   '@': 'at',
   '+': 'plus',
   '%': 'percent',
@@ -36,9 +36,9 @@ export const DEFAULT_REPLACEMENTS: Record<string, string> = {
   '🎉': 'party',
 
   // Germanic - only characters NOT handled by NFD
-  'ß': 'ss',  // NFD doesn't decompose ß
+  'ß': 'ss',  // NFD does not decompose ß
 
-  // Nordic - NFD doesn't handle these ligatures/special letters
+  // Nordic - NFD does not handle these ligatures or special letters
   'å': 'aa',
   'Å': 'Aa',
   'ø': 'o',
@@ -46,7 +46,7 @@ export const DEFAULT_REPLACEMENTS: Record<string, string> = {
   'æ': 'ae',
   'Æ': 'Ae',
 
-  // Polish - NFD doesn't handle these
+  // Polish - NFD does not handle these
   'ł': 'l',
   'Ł': 'L',
   'ą': 'a',
@@ -66,7 +66,7 @@ export const DEFAULT_REPLACEMENTS: Record<string, string> = {
   'ż': 'z',
   'Ż': 'Z',
 
-  // Czech - NFD doesn't handle all of these
+  // Czech - NFD does not handle all of these
   'č': 'c',
   'Č': 'C',
   'ď': 'd',
@@ -119,12 +119,22 @@ export const DEFAULT_REPLACEMENTS: Record<string, string> = {
   // Vietnamese
   'đ': 'd',
   'Đ': 'D',
-}
+})
+
+/** Shared empty replacement map for allocation-free default options. */
+export const EMPTY_REPLACEMENTS: Record<string, string> = Object.freeze({})
 
 /**
- * Regex patterns for word separation
+ * Built-in symbols that represent words in non-strict slugs.
+ * Strict mode removes these unless the caller provides an explicit replacement.
  */
-export const SEPARATORS = /[\s\-_./]+/g
+export const SEMANTIC_SYMBOLS: readonly string[] = Object.freeze([
+  '&', '©', '®', '™', '♥', '❤',
+  '@', '+', '%', '$', '#', '€', '£', '¥',
+  '🦄', '☀', '⭐', '★', '🎉',
+])
+
+/** Regex patterns for word separation. */
 export const CAMEL_CASE = /([a-z])([A-Z])/g
 export const CONSECUTIVE_CAPS = /([A-Z]+)([A-Z][a-z])/g
 export const LETTER_NUMBER = /([a-zA-Z])(\d)/g
@@ -134,11 +144,51 @@ export const NUMBER_LETTER = /(\d)([a-zA-Z])/g
  * Regex for removing special characters in strict mode
  */
 export const ALPHANUMERIC_ONLY = (preserve: string = '') =>
-  new RegExp(`[^a-zA-Z0-9${escapeRegex(preserve)}]`, 'g')
+  new RegExp(`[^a-zA-Z0-9${escapeRegex(preserve)}]`, 'gu')
 
 /**
  * Escape special regex characters
  */
 export function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Apply a replacement map atomically and treat replacement values literally.
+ */
+export function applyReplacements(
+  input: string,
+  replacements: Readonly<Record<string, string>>,
+  pattern: RegExp | null = createReplacementPattern(replacements)
+): string {
+  if (!pattern) {
+    return input
+  }
+
+  return input.replace(pattern, match => replacements[match] ?? match)
+}
+
+/**
+ * Compile a replacement map for repeated use.
+ */
+export function createReplacementPattern(
+  replacements: Readonly<Record<string, string>>
+): RegExp | null {
+  const keys = Object.keys(replacements)
+
+  if (keys.length === 0) {
+    return null
+  }
+
+  if (keys.some(key => key.length === 0)) {
+    throw new TypeError('Replacement keys must not be empty')
+  }
+
+  return new RegExp(
+    keys
+      .sort((left, right) => right.length - left.length)
+      .map(escapeRegex)
+      .join('|'),
+    'gu'
+  )
 }

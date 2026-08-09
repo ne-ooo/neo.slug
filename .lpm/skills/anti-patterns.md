@@ -1,6 +1,6 @@
 ---
 name: anti-patterns
-description: Common mistakes when using neo.slug — strict mode removes symbols instead of transliterating them, camelCase only splits when no existing separators present, 0 is falsy but valid in slugs, uniqueSlug throws after 1000 attempts, empty/whitespace input returns empty string, preserve chars are not split on, custom function applied before replacements, locale only affects case conversion not transliteration
+description: Common neo.slug mistakes with strict mode, safe separators, supported scripts, candidate reservation, bounded checks, cancellation, locale casing, and custom transliteration
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -46,9 +46,9 @@ slug('I ♥ JavaScript', {
 // 'i-love-javascript'
 ```
 
-In strict mode, the symbol-to-word transliteration step is skipped. Symbols don't get spaces added around them, so they're just stripped by the alphanumeric-only filter. Use non-strict mode (default) for symbol transliteration, or add explicit replacements.
+Strict mode removes built-in semantic symbols. An explicit replacement keeps its selected symbol behavior.
 
-Source: `src/slug.ts` — symbol handling skipped when strict is true
+Source: `src/core/slug.ts`
 
 ### [HIGH] camelCase splitting only works when NO existing separators are present
 
@@ -85,33 +85,38 @@ slug('foo2Bar')             // 'foo-2-bar'
 slug('ES6Feature')          // 'es-6-feature'
 ```
 
-The `separateWords` function detects existing separators (spaces, hyphens, underscores, dots, slashes) and skips camelCase splitting to avoid breaking proper nouns like "JavaScript". Number boundaries are always handled.
+The `separateWords` function detects existing separators and skips camelCase splitting. This behavior keeps proper nouns such as "JavaScript" unchanged.
 
-Source: `src/words.ts` — checks for existing separators before camelCase regex
+The function always processes number boundaries.
 
-### [HIGH] `uniqueSlug` throws after 1000 attempts — no infinite loop protection
+Source: `src/core/separator.ts`
+
+### [HIGH] `uniqueSlug` stops after a bounded number of checks
 
 Wrong:
 
 ```typescript
-// AI doesn't handle the 1000-attempt limit
+// This call uses the default 100-attempt limit.
 const slugs = new Set(
-  Array.from({ length: 1000 }, (_, i) =>
+  Array.from({ length: 100 }, (_, i) =>
     i === 0 ? 'post' : `post-${i + 1}`
   )
 )
 await uniqueSlug('Post', slugs)
-// Error: "Could not generate unique slug after 1000 attempts"
+// Error: "Could not find an available slug after 100 attempts"
 ```
 
 Correct:
 
 ```typescript
-// Handle the error
+// Use a smaller limit for database checks.
 try {
-  const newSlug = await uniqueSlug('Post', existingSlugs)
+  const newSlug = await uniqueSlug('Post', checkDatabase, {
+    maxAttempts: 25,
+    signal: AbortSignal.timeout(2_000),
+  })
 } catch (err) {
-  // Fallback: append random suffix
+  // Use an application-specific fallback.
   const fallback = `${slug('Post')}-${Date.now()}`
 }
 
@@ -121,9 +126,38 @@ const uniqueId = crypto.randomUUID().slice(0, 8)
 const finalSlug = `${baseSlug}-${uniqueId}`
 ```
 
-The counter goes `base`, `base-2`, `base-3`, ..., `base-1000`, then throws. For content-heavy systems where thousands of identical titles are possible, consider appending a unique identifier instead.
+The default limit is 100 checks. `maxAttempts` accepts an integer from 1 through 1,000.
 
-Source: `src/advanced.ts` — MAX_ATTEMPTS = 1000
+Use a unique identifier when a system can contain many identical titles.
+
+Source: `src/advanced/uniqueSlug.ts`
+
+### [HIGH] A function checker does not reserve a database value
+
+Wrong:
+
+```typescript
+const candidate = await uniqueSlug(title, checkDatabase)
+await db.posts.create({ slug: candidate })
+```
+
+Another request can create the candidate between these two operations.
+
+Correct:
+
+```typescript
+// The slug column has a unique database constraint.
+const candidate = await uniqueSlug(title, checkDatabase)
+
+try {
+  await db.posts.create({ slug: candidate })
+} catch (error) {
+  if (!isUniqueConstraintError(error)) throw error
+  // Retry the complete candidate-and-insert operation.
+}
+```
+
+A Set checker has different behavior. It reserves the returned candidate in the Set before the function returns.
 
 ### [HIGH] `uniqueSlugSync` only accepts Set — not async checkers
 
@@ -153,14 +187,14 @@ await uniqueSlug('Hello World', async (slug) => {
 
 Use `uniqueSlug` (async) for database lookups. Use `uniqueSlugSync` only with in-memory Sets.
 
-Source: `src/advanced.ts` — uniqueSlugSync signature requires Set<string>
+Source: `src/advanced/uniqueSlug.ts`
 
-### [MEDIUM] Empty and whitespace-only input returns empty string — no error
+### [MEDIUM] Empty or unsupported input can return an empty slug
 
 Wrong:
 
 ```typescript
-// AI doesn't check for empty slugs
+// This code does not check for an empty slug.
 const postSlug = slug(userTitle)
 await db.posts.create({ slug: postSlug })
 // If userTitle was '' or '   ', slug is '' — bad for URLs/database!
@@ -180,9 +214,9 @@ const postSlug = slug(title)
 const postSlug = slug(title) || `post-${Date.now()}`
 ```
 
-`slug('')` and `slug('   ')` both return `''`. Validate input before calling slug to avoid empty slugs in your database or URLs.
+`slug()` returns `''` for empty input and unsupported scripts. `uniqueSlug()` and `uniqueSlugSync()` throw for this result.
 
-Source: `src/slug.ts` — returns empty string for empty/whitespace input
+Source: `src/core/slug.ts` and `src/advanced/uniqueSlug.ts`
 
 ### [MEDIUM] `locale` only affects case conversion — not transliteration
 
@@ -217,9 +251,11 @@ slug('Straße', {
 // 'strasze'
 ```
 
-The `locale` option is passed to `toLocaleLowerCase()` for proper case conversion in languages like Turkish. It does not change how characters are transliterated — that always uses the fixed DEFAULT_REPLACEMENTS map + NFD normalization.
+The `locale` option controls `toLocaleLowerCase()`. It does not change the transliteration map.
 
-Source: `src/slug.ts` — locale passed to toLocaleLowerCase only
+Transliteration always uses `DEFAULT_REPLACEMENTS` and NFD normalization.
+
+Source: `src/core/slug.ts`
 
 ### [MEDIUM] `custom` function runs BEFORE replacements and defaults
 
@@ -257,7 +293,7 @@ slug('A & B', { replacements: { '&': 'n' } })
 
 If your custom function needs to work with already-transliterated text, handle the full transliteration yourself in the custom function.
 
-Source: `src/transliterate.ts` — custom called first in pipeline
+Source: `src/core/transliterate.ts`
 
 ### [MEDIUM] Consecutive separators are always collapsed
 
@@ -276,14 +312,26 @@ Correct:
 slug('hello   world')          // 'hello-world'
 slug('a - b - c')              // 'a-b-c'
 
-// Even with trim: false, consecutive separators collapse
-slug('--hello--', { trim: false })  // '-hello-'
+// trim: false keeps the number of separators at each boundary
+slug('--hello--', { trim: false })  // '--hello--'
 
 // This is intentional for clean URLs
 // If you need literal double hyphens, post-process:
 const result = slug('hello world').replace(/-/g, '--')
 ```
 
-Separator collapsing is always applied regardless of other options. This ensures clean, readable URLs without repeated separators.
+The function collapses separators inside a slug. With `trim: false`, it restores separators at the input boundaries.
 
-Source: `src/slug.ts` — consecutive separator regex applied at end of pipeline
+Source: `src/core/slug.ts`
+
+### [HIGH] Only safe separator and preserve values are valid
+
+```typescript
+slug('Hello World', { separator: '_' }) // 'hello_world'
+slug('Hello World', { separator: '' })  // 'helloworld'
+
+slug('Hello World', { separator: '/' }) // TypeError
+slug('Hello/World', { preserve: ['/'] }) // TypeError
+```
+
+Use an empty separator or one of these characters: `-`, `.`, `_`, `~`. The same character set applies to `preserve`.

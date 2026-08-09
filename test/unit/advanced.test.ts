@@ -21,13 +21,14 @@ describe('createSlugger()', () => {
         lowercase: true,
         strict: true,
       })
-      expect(strictSlugger('Hello@World.com')).toBe('hello-world-com')
+      expect(strictSlugger('Hello@World.com')).toBe('helloworld-com')
       expect(strictSlugger('Foo#Bar')).toBe('foo-bar')
     })
 
     it('should allow empty options', () => {
       const defaultSlugger = createSlugger()
       expect(defaultSlugger('Hello World')).toBe('hello-world')
+      expect(defaultSlugger('Hello World', {})).toBe('hello-world')
     })
 
     it('should create independent sluggers', () => {
@@ -70,6 +71,7 @@ describe('uniqueSlug()', () => {
       const existing = new Set<string>()
       const result = await uniqueSlug('Hello World', existing)
       expect(result).toBe('hello-world')
+      expect(existing.has(result)).toBe(true)
     })
 
     it('should append counter if slug exists', async () => {
@@ -94,6 +96,17 @@ describe('uniqueSlug()', () => {
       const existing = new Set(['Hello-World'])
       const result = await uniqueSlug('Hello World', existing, { lowercase: false })
       expect(result).toBe('Hello-World-2')
+    })
+
+    it('should reserve concurrent candidates without an await gap', async () => {
+      const reserved = new Set<string>()
+      const candidates = await Promise.all([
+        uniqueSlug('Post', reserved),
+        uniqueSlug('Post', reserved),
+      ])
+
+      expect(candidates).toEqual(['post', 'post-2'])
+      expect(reserved).toEqual(new Set(['post', 'post-2']))
     })
   })
 
@@ -147,9 +160,71 @@ describe('uniqueSlug()', () => {
   })
 
   describe('safety limits', () => {
-    it('should throw after 1000 attempts', async () => {
+    it('should use a secure default of 100 attempts', async () => {
+      let checks = 0
       const checker = async () => true  // Always exists
-      await expect(uniqueSlug('Hello World', checker)).rejects.toThrow(/1000 attempts/)
+      const countingChecker = async () => {
+        checks++
+        return checker()
+      }
+
+      await expect(uniqueSlug('Hello World', countingChecker)).rejects.toThrow(
+        /100 attempts/
+      )
+      expect(checks).toBe(100)
+    })
+
+    it('should honor a lower maxAttempts value', async () => {
+      let checks = 0
+      const checker = async () => {
+        checks++
+        return true
+      }
+
+      await expect(uniqueSlug('Hello World', checker, {
+        maxAttempts: 3,
+      })).rejects.toThrow(/3 attempts/)
+      expect(checks).toBe(3)
+    })
+
+    it('should reject unsafe maxAttempts values', async () => {
+      const checker = async () => false
+
+      await expect(uniqueSlug('Hello World', checker, {
+        maxAttempts: 0,
+      })).rejects.toThrow(/integer from 1 through 1000/)
+      await expect(uniqueSlug('Hello World', checker, {
+        maxAttempts: 1001,
+      })).rejects.toThrow(/integer from 1 through 1000/)
+      await expect(uniqueSlug('Hello World', checker, {
+        maxAttempts: 1.5,
+      })).rejects.toThrow(/integer from 1 through 1000/)
+    })
+
+    it('should not call a checker when the signal is already aborted', async () => {
+      const controller = new AbortController()
+      let checks = 0
+      controller.abort(new Error('cancelled'))
+
+      await expect(uniqueSlug('Hello World', async () => {
+        checks++
+        return false
+      }, { signal: controller.signal })).rejects.toThrow('cancelled')
+      expect(checks).toBe(0)
+    })
+
+    it('should pass the signal and stop after an in-flight check', async () => {
+      const controller = new AbortController()
+      let receivedSignal: AbortSignal | undefined
+
+      const result = uniqueSlug('Hello World', async (_slug, signal) => {
+        receivedSignal = signal
+        controller.abort(new Error('stopped'))
+        return false
+      }, { signal: controller.signal })
+
+      await expect(result).rejects.toThrow('stopped')
+      expect(receivedSignal).toBe(controller.signal)
     })
   })
 
@@ -174,6 +249,12 @@ describe('uniqueSlug()', () => {
       })
       expect(result).toBe('Hello_World_2')
     })
+
+    it('should reject input that produces an empty slug', async () => {
+      await expect(uniqueSlug('Русский текст', new Set())).rejects.toThrow(
+        /empty or unsupported input/
+      )
+    })
   })
 })
 
@@ -182,6 +263,7 @@ describe('uniqueSlugSync()', () => {
     const existing = new Set<string>()
     const result = uniqueSlugSync('Hello World', existing)
     expect(result).toBe('hello-world')
+    expect(existing.has(result)).toBe(true)
   })
 
   it('should append counter if slug exists', () => {
@@ -202,10 +284,25 @@ describe('uniqueSlugSync()', () => {
     expect(result).toBe('hello_world_2')
   })
 
-  it('should throw after 1000 attempts', () => {
-    const existing = new Set(
-      Array.from({ length: 1000 }, (_, i) => `hello-world${i > 0 ? `-${i + 1}` : ''}`)
+  it('should support an empty separator', () => {
+    const existing = new Set(['helloworld'])
+    expect(uniqueSlugSync('Hello World', existing, { separator: '' }))
+      .toBe('helloworld2')
+  })
+
+  it('should reject input that produces an empty slug', () => {
+    expect(() => uniqueSlugSync('Ελληνικά', new Set())).toThrow(
+      /empty or unsupported input/
     )
-    expect(() => uniqueSlugSync('Hello World', existing)).toThrow(/1000 attempts/)
+  })
+
+  it('should use maxAttempts and reserve no candidate after exhaustion', () => {
+    const existing = new Set(
+      ['hello-world', 'hello-world-2', 'hello-world-3']
+    )
+    expect(() => uniqueSlugSync('Hello World', existing, {
+      maxAttempts: 3,
+    })).toThrow(/3 attempts/)
+    expect(existing.size).toBe(3)
   })
 })

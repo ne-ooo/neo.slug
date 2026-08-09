@@ -45,7 +45,14 @@ describe('slug()', () => {
     it('should use custom separator', () => {
       expect(slug('Hello World', { separator: '_' })).toBe('hello_world')
       expect(slug('Hello World', { separator: '.' })).toBe('hello.world')
-      expect(slug('Hello World', { separator: '/' })).toBe('hello/world')
+      expect(slug('Hello World', { separator: '~' })).toBe('hello~world')
+      expect(slug('Hello World', { separator: '' })).toBe('helloworld')
+    })
+
+    it('should reject separators that are unsafe in URL path segments', () => {
+      expect(() => slug('Hello World', { separator: '/' })).toThrow(/URL-safe/)
+      expect(() => slug('Hello World', { separator: 'a' })).toThrow(/URL-safe/)
+      expect(() => slug('Hello World', { separator: '--' })).toThrow(/URL-safe/)
     })
 
     it('should trim custom separators', () => {
@@ -74,8 +81,8 @@ describe('slug()', () => {
 
   describe('strict option', () => {
     it('should remove all non-alphanumeric in strict mode', () => {
-      expect(slug('Hello@World.com', { strict: true })).toBe('helloatworldcom')
-      expect(slug('foo#bar$baz', { strict: true })).toBe('foohashbardollarbaz')
+      expect(slug('Hello@World.com', { strict: true })).toBe('helloworld-com')
+      expect(slug('foo#bar$baz', { strict: true })).toBe('foobarbaz')
     })
 
     it('should preserve separator in strict mode', () => {
@@ -116,7 +123,12 @@ describe('slug()', () => {
     })
 
     it('should preserve in strict mode', () => {
-      expect(slug('Hello.World@Test', { strict: true, preserve: ['.'] })).toBe('hello.worldattest')
+      expect(slug('Hello.World@Test', { strict: true, preserve: ['.'] })).toBe('hello.worldtest')
+    })
+
+    it('should reject unsafe preserve characters', () => {
+      expect(() => slug('Hello/World', { preserve: ['/'] })).toThrow(/URL-safe/)
+      expect(() => slug('Hello🦄World', { preserve: ['🦄'] })).toThrow(/URL-safe/)
     })
   })
 
@@ -146,9 +158,8 @@ describe('slug()', () => {
 
   describe('locale option', () => {
     it('should use locale for case conversion', () => {
-      // Turkish i/İ
-      const turkish = slug('İstanbul', { locale: 'tr' })
-      expect(turkish.toLowerCase()).toBe(turkish)
+      expect(slug('İstanbul', { locale: 'tr' })).toBe('istanbul')
+      expect(slug('Istanbul', { locale: 'tr' })).toBe('istanbul')
     })
 
     it('should pass locale to transliteration', () => {
@@ -253,6 +264,20 @@ describe('slug()', () => {
         strict: true,
         remove: /[*]/g,
       })).toBe('Hello_World_Test')
+    })
+
+    it('should replace line boundaries when trim is false', () => {
+      expect(slug('\nHello\n', { trim: false })).toBe('-hello-')
+    })
+
+    it('should never return path traversal tokens', () => {
+      expect(slug('..', { preserve: ['.'] })).toBe('')
+    })
+
+    it('should return empty for unsupported non-Latin scripts', () => {
+      expect(slug('Русский текст')).toBe('')
+      expect(slug('Ελληνικά')).toBe('')
+      expect(slug('مرحبا بالعالم')).toBe('')
     })
   })
 })

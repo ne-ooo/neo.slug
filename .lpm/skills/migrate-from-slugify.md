@@ -1,6 +1,6 @@
 ---
 name: migrate-from-slugify
-description: Migration guide from slugify and @sindresorhus/slugify to neo.slug — same core API, 100-400x faster than @sindresorhus/slugify, built-in uniqueSlug (replaces slugify-unique), createSlugger factory, smarter camelCase splitting, 123+ character mappings, tree-shakeable, TypeScript native
+description: Migration guide from slugify and @sindresorhus/slugify to neo.slug, with option mappings, Latin-script limits, safe separators, and unique-slug candidates
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -15,8 +15,8 @@ globs:
 
 | | slugify | @sindresorhus/slugify | neo.slug |
 |---|---------|----------------------|----------|
-| **Performance** | Fast | Slow (1.6K ops/s) | 204K ops/s |
-| **Bundle** | ~4 KB | ~7 KB | ~2.3 KB |
+| **Performance** | Fast | Input-dependent | See `BENCHMARKS.md` |
+| **Bundle** | Package-dependent | Package-dependent | Subpath imports available |
 | **Unique slugs** | No (needs plugin) | No | Built-in |
 | **camelCase split** | No | Yes | Yes (smarter) |
 | **Tree-shaking** | No | Partial | Full |
@@ -92,7 +92,7 @@ mySlugger('I ♥ You')  // 'i-love-you'
 
 ### Built-In vs Manual Mappings
 
-neo.slug includes 123+ character mappings by default that slugify requires manual extension for:
+neo.slug includes 88 mappings for selected Latin-script characters, symbols, currencies, and emoji:
 
 ```typescript
 // slugify — needs manual extension for symbols
@@ -117,7 +117,7 @@ slugify('Hello World')              // 'hello-world'
 slugify('I ♥ Dogs')                 // 'i-love-dogs'
 slugify('fooBarBaz')                // 'foo-bar-baz'
 
-// After — neo.slug (same results, 100-400x faster)
+// After — neo.slug (same results for these supported inputs)
 import { slug } from '@lpm.dev/neo.slug'
 
 slug('Hello World')                 // 'hello-world'
@@ -182,7 +182,7 @@ slug('FOOBar')              // 'foo-bar'
 slug('ES6Feature')          // 'es-6-feature'
 ```
 
-### Counter/Unique Slugs
+### Available Slug Candidates
 
 ```typescript
 // @sindresorhus/slugify — no built-in solution, needs external package
@@ -190,15 +190,21 @@ slug('ES6Feature')          // 'es-6-feature'
 // neo.slug — built-in uniqueSlug
 import { uniqueSlug, uniqueSlugSync } from '@lpm.dev/neo.slug'
 
-// With Set (sync or async)
-const existing = new Set(['hello-world'])
-uniqueSlugSync('Hello World', existing)  // 'hello-world-2'
+// With Set (sync or async). The function reserves its result.
+const reserved = new Set(['hello-world'])
+uniqueSlugSync('Hello World', reserved)  // 'hello-world-2'
+reserved.has('hello-world-2')            // true
 
 // With async database checker
-await uniqueSlug('My Post', async (slug) => {
-  return await db.posts.exists({ slug })
+await uniqueSlug('My Post', async (slug, signal) => {
+  return await db.posts.exists({ slug, signal })
+}, {
+  maxAttempts: 25,
+  signal: AbortSignal.timeout(2_000),
 })
 ```
+
+A function checker does not reserve its result. Use a unique database constraint and retry a conflicting insert.
 
 ## New Features in neo.slug
 
@@ -215,7 +221,7 @@ blogSlugger('Hello World!')    // 'hello-world'
 fileSlugger('My File.pdf')     // 'My-File.pdf'
 ```
 
-### Built-in Unique Slugs
+### Built-in Candidate Checks
 
 ```typescript
 // Replaces slugify-unique, unique-slug, or custom logic
@@ -250,7 +256,7 @@ slug('Hello 世界', {
 | camelCase | 205K ops/s | 1M ops/s | 2.2K ops/s |
 | Complex | 172K ops/s | 367K ops/s | 1.8K ops/s |
 
-neo.slug is 100-400x faster than @sindresorhus/slugify. slugify is faster but lacks camelCase splitting, unique slugs, and rich symbol transliteration.
+Run the included benchmark on the target runtime. The libraries do not produce equal results for all scripts and options.
 
 ## Migration Checklist
 
@@ -262,11 +268,13 @@ neo.slug is 100-400x faster than @sindresorhus/slugify. slugify is faster but la
 - [ ] Remove `@types/slugify` (types built-in)
 - [ ] Remove `slugify` from dependencies
 - [ ] Test case behavior: neo.slug lowercases by default
+- [ ] Replace unsafe separators with an empty string, `-`, `.`, `_`, or `~`
 
 ### From @sindresorhus/slugify
 - [ ] Replace `import slugify from '@sindresorhus/slugify'` with `import { slug } from '@lpm.dev/neo.slug'`
 - [ ] Replace `customReplacements: [['a','b']]` with `replacements: { a: 'b' }`
 - [ ] Remove `decamelize` option (automatic in neo.slug)
 - [ ] Replace `preserveLeadingUnderscore` with `preserve: ['_']` + `trim: false`
-- [ ] Replace external unique slug packages with built-in `uniqueSlug()`
+- [ ] Use `uniqueSlug()` with a database unique constraint and conflict retry
 - [ ] Remove `@sindresorhus/slugify` from dependencies
+- [ ] Add custom transliteration for Greek, Cyrillic, Arabic, or CJK input

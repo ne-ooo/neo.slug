@@ -3,7 +3,8 @@
  */
 export interface SlugOptions {
   /**
-   * Character to replace spaces and separators
+   * URL-safe character to replace word boundaries.
+   * Use an empty string, '-', '.', '_', or '~'.
    * @default '-'
    */
   separator?: string
@@ -15,7 +16,8 @@ export interface SlugOptions {
   lowercase?: boolean
 
   /**
-   * Strip special characters except separator
+   * Remove built-in semantic symbols and all non-alphanumeric characters.
+   * Explicit replacements and the configured separator are preserved.
    * @default false
    */
   strict?: boolean
@@ -33,19 +35,20 @@ export interface SlugOptions {
   locale?: string
 
   /**
-   * Characters to preserve (not remove in strict mode)
+   * URL-safe characters to preserve (not remove in strict mode).
+   * Each entry must be '-', '.', '_', or '~'.
    * @example ['.', '_']
    */
   preserve?: string[]
 
   /**
-   * Regular expression to remove specific characters
+   * Regular expression whose matches become word boundaries
    * @example /[*+~]/g
    */
   remove?: RegExp
 
   /**
-   * Custom character replacements
+   * Atomic, literal character replacements
    * @example { '♥': 'love', '&': 'and' }
    */
   replacements?: Record<string, string>
@@ -77,13 +80,30 @@ export interface SanitizeOptions {
 }
 
 /**
+ * Options for available slug candidate checks
+ */
+export interface UniqueSlugOptions extends SlugOptions {
+  /**
+   * Maximum number of candidates to check
+   * @default 100
+   * @maximum 1000
+   */
+  maxAttempts?: number
+
+  /**
+   * Signal that cancels candidate checks
+   */
+  signal?: AbortSignal
+}
+
+/**
  * Slugger factory function type
  */
 export type Slugger = (input: string, options?: SlugOptions) => string
 
 /**
- * Existence checker for unique slug generation
+ * Existence checker for available slug candidates
  */
 export type ExistenceChecker =
   | Set<string>
-  | ((slug: string) => boolean | Promise<boolean>)
+  | ((slug: string, signal?: AbortSignal) => boolean | Promise<boolean>)
