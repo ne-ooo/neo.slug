@@ -4,15 +4,9 @@ This file records notable changes to the package.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.0.0] - 2026-08-09
+## [Unreleased]
 
-### Added
-
-- Added `slug()` for ASCII URL path segments.
-- Added Latin-script transliteration with 88 character and symbol mappings.
-- Added `createSlugger()` for reusable options.
-- Added `uniqueSlug()` and `uniqueSlugSync()` for available slug candidates.
-- Added ESM, CJS, TypeScript declarations, and subpath exports.
+## [1.1.0] - 2026-08-11
 
 ### Fixed
 
@@ -43,3 +37,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Reused shared objects for default options and separator preserve lists.
 - Collapsed repeated separators with one compiled pattern pass.
 - Avoided preset-option copies when a `createSlugger()` call has no overrides.
+
+## [1.0.0] - 2026-08-09
+
+### Added
+
+- Added `slug()` for ASCII URL path segments.
+- Added Latin-script transliteration with 88 character and symbol mappings.
+- Added `createSlugger()` for reusable options.
+- Added `uniqueSlug()` and `uniqueSlugSync()` for available slug candidates.
+- Added ESM, CJS, TypeScript declarations, and subpath exports.

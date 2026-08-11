@@ -1,6 +1,6 @@
 {
   "name": "@lpm.dev/neo.slug",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "URL-safe ASCII slug generation with Latin-script transliteration, custom options, and available-slug helpers. Zero runtime dependencies and TypeScript-first.",
   "type": "module",
   "sideEffects": false,
@@ -36,12 +36,14 @@
   "scripts": {
     "audit": "lpm audit --level moderate --fail-on vuln",
     "build": "tsup",
+    "check": "lpm run typecheck && lpm run build && lpm run test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "bench": "vitest bench",
-    "prepublishOnly": "lpm run audit && lpm run typecheck && lpm run build && lpm run test"
+    "release:check": "lpm run check && lpm run audit",
+    "prepublishOnly": "lpm run release:check"
   },
   "keywords": [
     "lpm",

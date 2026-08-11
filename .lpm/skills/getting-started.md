@@ -1,7 +1,7 @@
 ---
 name: getting-started
 description: How to use neo.slug for ASCII URL path segments, Latin-script transliteration, preset options, and available unique-slug candidates
-version: "1.0.0"
+version: "1.1.0"
 globs:
   - "**/*.ts"
   - "**/*.tsx"

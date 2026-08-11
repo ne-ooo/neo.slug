@@ -1,7 +1,7 @@
 ---
 name: migrate-from-slugify
 description: Migration guide from slugify and @sindresorhus/slugify to neo.slug, with option mappings, Latin-script limits, safe separators, and unique-slug candidates
-version: "1.0.0"
+version: "1.1.0"
 globs:
   - "**/*.ts"
   - "**/*.tsx"

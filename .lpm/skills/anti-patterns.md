@@ -1,7 +1,7 @@
 ---
 name: anti-patterns
 description: Common neo.slug mistakes with strict mode, safe separators, supported scripts, candidate reservation, bounded checks, cancellation, locale casing, and custom transliteration
-version: "1.0.0"
+version: "1.1.0"
 globs:
   - "**/*.ts"
   - "**/*.tsx"
