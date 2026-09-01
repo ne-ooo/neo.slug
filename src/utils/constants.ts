@@ -136,15 +136,23 @@ export const SEMANTIC_SYMBOLS: readonly string[] = Object.freeze([
 
 /** Regex patterns for word separation. */
 export const CAMEL_CASE = /([a-z])([A-Z])/g
-export const CONSECUTIVE_CAPS = /([A-Z]+)([A-Z][a-z])/g
+// Keep both groups fixed-width. A greedy `[A-Z]+` makes all-uppercase input
+// take quadratic time while the engine backtracks in search of a lowercase
+// suffix.
+export const CONSECUTIVE_CAPS = /([A-Z])([A-Z][a-z])/g
 export const LETTER_NUMBER = /([a-zA-Z])(\d)/g
 export const NUMBER_LETTER = /(\d)([a-zA-Z])/g
+
+const REPLACEMENT_PATTERN_CACHE = new WeakMap<
+  Readonly<Record<string, string>>,
+  RegExp | null
+>()
 
 /**
  * Regex for removing special characters in strict mode
  */
 export const ALPHANUMERIC_ONLY = (preserve: string = '') =>
-  new RegExp(`[^a-zA-Z0-9${escapeRegex(preserve)}]`, 'gu')
+  new RegExp(`[^a-zA-Z0-9${escapeCharacterClass(preserve)}]`, 'gu')
 
 /**
  * Escape special regex characters
@@ -153,19 +161,52 @@ export function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** Escape text for use inside a regular-expression character class. */
+export function escapeCharacterClass(str: string): string {
+  return escapeRegex(str).replace(/-/g, '\\-')
+}
+
 /**
  * Apply a replacement map atomically and treat replacement values literally.
  */
 export function applyReplacements(
   input: string,
   replacements: Readonly<Record<string, string>>,
-  pattern: RegExp | null = createReplacementPattern(replacements)
+  pattern: RegExp | null = getReplacementPattern(replacements),
+  transform?: (match: string, replacement: string) => string
 ): string {
   if (!pattern) {
     return input
   }
 
-  return input.replace(pattern, match => replacements[match] ?? match)
+  return input.replace(pattern, match => {
+    const replacement = replacements[match]
+    if (replacement === undefined) {
+      return match
+    }
+
+    return transform ? transform(match, replacement) : replacement
+  })
+}
+
+/**
+ * Reuse patterns only for immutable maps so later key mutation cannot make a
+ * cached expression stale.
+ */
+export function getReplacementPattern(
+  replacements: Readonly<Record<string, string>>
+): RegExp | null {
+  if (!Object.isFrozen(replacements)) {
+    return createReplacementPattern(replacements)
+  }
+
+  if (REPLACEMENT_PATTERN_CACHE.has(replacements)) {
+    return REPLACEMENT_PATTERN_CACHE.get(replacements) ?? null
+  }
+
+  const pattern = createReplacementPattern(replacements)
+  REPLACEMENT_PATTERN_CACHE.set(replacements, pattern)
+  return pattern
 }
 
 /**

@@ -6,6 +6,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserved leading and trailing separators exactly once when `trim` is false,
+  including separator-only input, backslashes, and tildes.
+- Restored only literal input edges when `trim` is false so synthetic symbol
+  boundaries cannot create leading or trailing separators.
+- Kept explicitly preserved edge characters literal when trimming is disabled.
+- Deduplicated preserved characters before processing to keep edge restoration
+  linear even when options contain many duplicate entries.
+- Kept synthetic word boundaries separate from explicitly preserved hyphens.
+- Applied custom transliterators to unmodified symbols and honored atomic,
+  multi-character replacements before built-in symbol handling.
+- Reapplied number boundaries exposed by final character filtering.
+- Avoided doubled separators before unique-slug numeric suffixes.
+- Accepted Set-based uniqueness checkers created in another JavaScript realm.
+- Removed the unused `locale` field from transliteration-only options.
+
+### Security
+
+- Removed quadratic regular-expression backtracking from acronym splitting on
+  long all-uppercase input.
+- Escaped preserved hyphens inside sanitizer character classes so option
+  combinations cannot retain unsafe punctuation or path separators.
+
+### Performance
+
+- Cached compiled replacement patterns for immutable maps and prepared preset
+  replacement maps once in `createSlugger`.
+- Snapshotted all `createSlugger` presets consistently at factory creation.
+- Avoided Promise microtask suspension for synchronous uniqueness checkers.
+- Removed the second array allocation from word splitting.
+- Skipped the post-sanitization number pass when filtering changed no text.
+- Skipped number-boundary replacements unless an adjacent letter and digit exist.
+
 ## [1.1.0] - 2026-08-11
 
 ### Fixed

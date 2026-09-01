@@ -8,7 +8,7 @@ import {
 
 const DEFAULT_REPLACEMENT_PATTERN = createReplacementPattern(DEFAULT_REPLACEMENTS)
 const DEFAULT_REPLACEMENT_CANDIDATE = /[&@+%$#\u0080-\u{10FFFF}]/u
-const NON_ASCII = /[^\x00-\x7F]/u
+const NON_ASCII = /[\u0080-\u{10FFFF}]/u
 const COMBINING_DIACRITICS = /[\u0300-\u036f]/g
 const EMPTY_TRANSLITERATE_OPTIONS: TransliterateOptions = Object.freeze({})
 

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { runInNewContext } from 'node:vm'
 import { createSlugger, uniqueSlug, uniqueSlugSync } from '../../src/advanced/index.js'
+import type { SlugOptions, UniqueSlugOptions } from '../../src/types.js'
 
 describe('createSlugger()', () => {
   describe('factory pattern', () => {
@@ -62,6 +64,36 @@ describe('createSlugger()', () => {
       expect(productSlugger('Tom & Jerry')).toBe('tom_and_jerry')
       expect(productSlugger('email@domain.com')).toBe('email_at_domain_com')
     })
+
+    it('should snapshot a mutable preset replacement map', () => {
+      const replacements = { '&': 'and' }
+      const preset = createSlugger({ replacements })
+      replacements['&'] = 'n'
+      expect(preset('A&B')).toBe('a-and-b')
+    })
+
+    it('should snapshot presets consistently without replacements', () => {
+      const defaults: SlugOptions = { separator: '_' }
+      const preset = createSlugger(defaults)
+      defaults.separator = '.'
+      expect(preset('Hello World')).toBe('hello_world')
+    })
+
+    it('should snapshot a mutable preset remove regex', () => {
+      const remove = /[*]/g
+      const preset = createSlugger({ remove })
+      remove.compile(/[+]/g)
+      expect(preset('a*b')).toBe('a-b')
+    })
+
+    it('should keep a sticky preset remove regex deterministic', () => {
+      const remove = /a/y
+      remove.lastIndex = 1
+      const preset = createSlugger({ remove })
+      expect(preset('ba')).toBe('b')
+      expect(preset('ba')).toBe('b')
+      expect(remove.lastIndex).toBe(1)
+    })
   })
 })
 
@@ -108,12 +140,20 @@ describe('uniqueSlug()', () => {
       expect(candidates).toEqual(['post', 'post-2'])
       expect(reserved).toEqual(new Set(['post', 'post-2']))
     })
+
+    it('should accept a Set from another JavaScript realm', async () => {
+      const reserved = runInNewContext(
+        'new Set(["hello-world"])'
+      ) as Set<string>
+      expect(await uniqueSlug('Hello World', reserved)).toBe('hello-world-2')
+      expect(reserved.has('hello-world-2')).toBe(true)
+    })
   })
 
   describe('with function checker', () => {
     it('should call checker function', async () => {
       let called = false
-      const checker = async (slug: string) => {
+      const checker = async (_slug: string) => {
         called = true
         return false
       }
@@ -125,6 +165,23 @@ describe('uniqueSlug()', () => {
       const checker = async () => false
       const result = await uniqueSlug('Hello World', checker)
       expect(result).toBe('hello-world')
+    })
+
+    it('should support a synchronous boolean checker', async () => {
+      expect(await uniqueSlug('Hello World', () => false))
+        .toBe('hello-world')
+    })
+
+    it('should snapshot a stateful separator accessor', async () => {
+      let reads = 0
+      const options = {} as UniqueSlugOptions
+      Object.defineProperty(options, 'separator', {
+        enumerable: true,
+        get: () => reads++ === 0 ? '-' : '/',
+      })
+      const checker = (candidate: string) => candidate === 'post'
+      expect(await uniqueSlug('Post', checker, options)).toBe('post-2')
+      expect(reads).toBe(1)
     })
 
     it('should append counter if checker returns true', async () => {
@@ -288,6 +345,24 @@ describe('uniqueSlugSync()', () => {
     const existing = new Set(['helloworld'])
     expect(uniqueSlugSync('Hello World', existing, { separator: '' }))
       .toBe('helloworld2')
+  })
+
+  it('should reject a stateful unsafe separator before suffixing', () => {
+    let reads = 0
+    const options = {} as UniqueSlugOptions
+    Object.defineProperty(options, 'separator', {
+      enumerable: true,
+      get: () => reads++ === 0 ? '/' : '-',
+    })
+    expect(() => uniqueSlugSync('Post', new Set(['post']), options))
+      .toThrow(/URL-safe/)
+    expect(reads).toBe(1)
+  })
+
+  it('should reuse a trailing separator before a numeric suffix', () => {
+    const existing = new Set(['hello-'])
+    expect(uniqueSlugSync('Hello-', existing, { trim: false }))
+      .toBe('hello-2')
   })
 
   it('should reject input that produces an empty slug', () => {

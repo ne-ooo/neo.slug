@@ -55,6 +55,13 @@ describe('slug()', () => {
       expect(() => slug('Hello World', { separator: '--' })).toThrow(/URL-safe/)
     })
 
+    it('should reject coercible non-string separators', () => {
+      const separator = {
+        toString: () => '/',
+      } as unknown as string
+      expect(() => slug('Hello World', { separator })).toThrow(/URL-safe/)
+    })
+
     it('should trim custom separators', () => {
       expect(slug('  Hello World  ', { separator: '_' })).toBe('hello_world')
       expect(slug('__Hello World__', { separator: '_' })).toBe('hello_world')
@@ -107,6 +114,45 @@ describe('slug()', () => {
       expect(slug('--Hello World--', { trim: false })).toBe('--hello-world--')
     })
 
+    it('should preserve edge separators exactly once', () => {
+      expect(slug('--', { trim: false })).toBe('--')
+      expect(slug('--Hello--', { trim: false, preserve: ['-'] }))
+        .toBe('--hello--')
+    })
+
+    it('should preserve all supported edge separator styles', () => {
+      expect(slug('\\Hello\\', { trim: false })).toBe('-hello-')
+      expect(slug('~~Hello~~', { separator: '~', trim: false }))
+        .toBe('~~hello~~')
+    })
+
+    it('should restore literal edges without synthetic boundaries', () => {
+      expect(slug('-@foo', { trim: false })).toBe('-at-foo')
+      expect(slug('A&B', {
+        trim: false,
+        replacements: { 'A&B': 'company' },
+      })).toBe('company')
+    })
+
+    it('should keep explicitly preserved edge characters literal', () => {
+      expect(slug('_Hello_', { preserve: ['_'], trim: false }))
+        .toBe('_hello_')
+    })
+
+    it('should not restore edge characters consumed by replacements', () => {
+      expect(slug('-Hello-', {
+        trim: false,
+        replacements: { '-': '' },
+      })).toBe('hello')
+    })
+
+    it('should normalize duplicate preserve entries before edge restoration', { timeout: 500 }, () => {
+      const edge = '-'.repeat(50_000)
+      const preserve = Array<string>(50_000).fill('.')
+      expect(slug(`${edge}Hello`, { preserve, trim: false }))
+        .toBe(`${edge}hello`)
+    })
+
     it('should collapse even when not trimming', () => {
       expect(slug('Hello---World', { trim: false })).toBe('hello-world')
     })
@@ -130,12 +176,47 @@ describe('slug()', () => {
       expect(() => slug('Hello/World', { preserve: ['/'] })).toThrow(/URL-safe/)
       expect(() => slug('Hello🦄World', { preserve: ['🦄'] })).toThrow(/URL-safe/)
     })
+
+    it('should snapshot preserve before invoking a custom callback', () => {
+      for (const initial of [[], ['.'], ['.', '_']]) {
+        const preserve = [...initial]
+        expect(slug('hello/world', {
+          preserve,
+          custom: (input) => {
+            preserve.push('/')
+            return input
+          },
+        })).toBe('hello-world')
+      }
+    })
+
+    it('should use only preserve values observed during validation', () => {
+      let reads = 0
+      const preserve = ['.']
+      Object.defineProperty(preserve, 0, {
+        get: () => reads++ === 0 ? '.' : '/',
+      })
+      expect(slug('hello/world', { preserve })).toBe('hello-world')
+    })
   })
 
   describe('remove option', () => {
     it('should remove characters matching regex', () => {
       expect(slug('Hello*World', { remove: /[*]/g })).toBe('hello-world')
       expect(slug('Hello+World-Test', { remove: /[+]/g })).toBe('hello-world-test')
+    })
+
+    it('should restore sticky regex state between calls', () => {
+      const remove = /a/y
+      remove.lastIndex = 1
+      expect(slug('ba', { remove })).toBe('b')
+      expect(remove.lastIndex).toBe(1)
+      expect(slug('ba', { remove })).toBe('b')
+      expect(remove.lastIndex).toBe(1)
+    })
+
+    it('should accept a frozen non-global regex', () => {
+      expect(slug('ba', { remove: Object.freeze(/a/) })).toBe('b')
     })
 
     it('should remove multiple patterns', () => {
@@ -154,6 +235,22 @@ describe('slug()', () => {
         replacements: { '♥': 'love', '&': 'and' },
       })).toBe('i-love-cats-and-dogs')
     })
+
+    it('should apply multi-character replacements before symbol handling', () => {
+      expect(slug('A&B', { replacements: { 'A&B': 'company' } }))
+        .toBe('company')
+    })
+
+    it('should pass unmodified symbols to a custom transliterator', () => {
+      let received = ''
+      expect(slug('A&B', {
+        custom: input => {
+          received = input
+          return input
+        },
+      })).toBe('a-and-b')
+      expect(received).toBe('A&B')
+    })
   })
 
   describe('locale option', () => {
@@ -162,7 +259,7 @@ describe('slug()', () => {
       expect(slug('Istanbul', { locale: 'tr' })).toBe('istanbul')
     })
 
-    it('should pass locale to transliteration', () => {
+    it('should combine locale casing with transliteration', () => {
       expect(slug('München', { locale: 'de' })).toBe('munchen')
     })
   })
@@ -206,6 +303,27 @@ describe('slug()', () => {
     it('should handle trailing numbers', () => {
       expect(slug('Test 123')).toBe('test-123')
       expect(slug('Version 2')).toBe('version-2')
+    })
+
+    it('should retain number boundaries revealed by sanitization', () => {
+      expect(slug('a!1')).toBe('a-1')
+      expect(slug('1!a')).toBe('1-a')
+    })
+  })
+
+  describe('combined separator options', () => {
+    it('should not confuse preserved hyphens with synthetic boundaries', () => {
+      expect(slug('fooBar', { separator: '_', preserve: ['-'] }))
+        .toBe('foo_bar')
+    })
+
+    it('should not turn preserved hyphens into character-class ranges', () => {
+      const options = {
+        separator: '',
+        preserve: ['-', '_', '~'],
+      }
+      expect(slug('a>b', options)).toBe('ab')
+      expect(slug('a>b', { ...options, strict: true })).toBe('ab')
     })
   })
 

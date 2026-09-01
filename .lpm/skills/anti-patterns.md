@@ -302,7 +302,7 @@ Wrong:
 ```typescript
 // AI expects multiple separators to be preserved
 slug('hello   world')          // 'hello-world' (not 'hello---world')
-slug('a--b--c', { trim: false })  // '-a-b-c-' or similar, NOT 'a--b--c'
+slug('a--b--c', { trim: false })  // 'a-b-c', NOT 'a--b--c'
 ```
 
 Correct:

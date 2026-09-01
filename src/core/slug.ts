@@ -1,32 +1,33 @@
 import type {
   SanitizeOptions,
   SlugOptions,
-  TransliterateOptions,
 } from '../types.js'
 import { transliterate } from './transliterate.js'
-import { separateWords } from './separator.js'
+import { separateNumberBoundaries, separateWords } from './separator.js'
 import { sanitize } from './sanitize.js'
 import {
+  applyReplacements,
   EMPTY_REPLACEMENTS,
   escapeRegex,
   SEMANTIC_SYMBOLS,
 } from '../utils/constants.js'
 
 const SAFE_SEPARATOR = /^[-._~]?$/
-const SAFE_PRESERVE_CHARACTER = /^[-._~]$/
 const SEMANTIC_SYMBOL_CLASS = `[${SEMANTIC_SYMBOLS.map(escapeRegex).join('')}]`
 const SEMANTIC_SYMBOL_CANDIDATE = new RegExp(SEMANTIC_SYMBOL_CLASS, 'u')
 const SEMANTIC_SYMBOL_PATTERN = new RegExp(SEMANTIC_SYMBOL_CLASS, 'gu')
+const SYNTHETIC_BOUNDARY = '\0'
 const WHITESPACE_ONLY = /^\s*$/u
-const NON_ASCII = /[^\x00-\x7F]/u
-const LEADING_SEPARATOR = /^[\s\-_./]+/u
-const TRAILING_SEPARATOR = /[\s\-_./]+$/u
-const PRESERVE_BY_SEPARATOR: Record<string, string[]> = {
-  '-': ['-'],
-  '.': ['.'],
-  '_': ['_'],
-  '~': ['~'],
-}
+const NON_ASCII = /[\u0080-\u{10FFFF}]/u
+const LEADING_SEPARATOR = /^[\s\-_./\\~]+/u
+const TRAILING_SEPARATOR = /[\s\-_./\\~]+$/u
+const PRESERVE_CHARACTERS = ['-', '.', '_', '~']
+const PRESERVE_BY_MASK: string[][] = Array.from(
+  { length: 16 },
+  (_, mask) => PRESERVE_CHARACTERS.filter(
+    (_, index) => (mask & (1 << index)) !== 0
+  )
+)
 const SEPARATOR_RUNS: Record<string, RegExp> = {
   '-': /-+/g,
   '.': /\.+/g,
@@ -35,18 +36,59 @@ const SEPARATOR_RUNS: Record<string, RegExp> = {
 }
 const EMPTY_SLUG_OPTIONS: SlugOptions = Object.freeze({})
 
-function validateOptions(separator: string, preserve: readonly string[]): void {
-  if (separator !== '-' && !SAFE_SEPARATOR.test(separator)) {
+function getPreserveBit(character: string): number {
+  return character === '-'
+    ? 1
+    : character === '.'
+      ? 2
+      : character === '_'
+        ? 4
+        : character === '~'
+          ? 8
+          : 0
+}
+
+function validateAndNormalizeOptions(
+  separator: string,
+  preserve: string[]
+): number {
+  if (
+    typeof separator !== 'string'
+    || (separator !== '-' && !SAFE_SEPARATOR.test(separator))
+  ) {
     throw new TypeError(
       'separator must be empty or one URL-safe character: "-", ".", "_", or "~"'
     )
   }
 
-  for (const character of preserve) {
-    if (!SAFE_PRESERVE_CHARACTER.test(character)) {
+  let seen = 0
+  const length = preserve.length
+
+  for (let index = 0; index < length; index++) {
+    const character = preserve[index]!
+    const bit = getPreserveBit(character)
+
+    if (bit === 0) {
       throw new TypeError(
         'preserve entries must be one URL-safe character: "-", ".", "_", or "~"'
       )
+    }
+
+    seen |= bit
+  }
+
+  return seen
+}
+
+function applyRemove(input: string, remove: RegExp): string {
+  const lastIndex = remove.lastIndex
+  try {
+    return input.replace(remove, SYNTHETIC_BOUNDARY)
+  } finally {
+    // String#replace mutates lastIndex for sticky expressions. Restore the
+    // caller's state so repeated calls with the same options are deterministic.
+    if (!Object.is(remove.lastIndex, lastIndex)) {
+      remove.lastIndex = lastIndex
     }
   }
 }
@@ -82,6 +124,18 @@ function trimSeparator(input: string, separator: string): string {
   return input.slice(start, end)
 }
 
+function restoreEdge(
+  input: string,
+  separator: string,
+  preserve: readonly string[]
+): string {
+  let result = ''
+  for (const character of input) {
+    result += preserve.includes(character) ? character : separator
+  }
+  return result
+}
+
 /**
  * Convert a string to a URL-safe slug
  *
@@ -111,60 +165,94 @@ export function slug(
     custom,
   } = options
 
-  validateOptions(separator, preserve)
+  const preserveMask = validateAndNormalizeOptions(separator, preserve)
+  // Use private canonical storage so later user code cannot change the values
+  // observed during validation. There are only 16 valid combinations.
+  const normalizedPreserve = PRESERVE_BY_MASK[preserveMask]!
 
   // Early return for empty strings
   if (input.length === 0 || WHITESPACE_ONLY.test(input)) {
     return ''
   }
 
-  // Apply explicit removals to the raw input. A removed character is a word
-  // boundary so adjacent words do not merge.
-  let result = remove ? input.replace(remove, ' ') : input
-
-  // 1. Add spaces around symbol-to-word characters for proper word boundaries
-  // This ensures symbols like &, @, #, $, emoji etc. become separate words
-  // Strict mode removes built-in semantic symbols unless explicitly replaced.
-  if (SEMANTIC_SYMBOL_CANDIDATE.test(result)) {
-    result = result.replace(SEMANTIC_SYMBOL_PATTERN, symbol => {
-      if (strict && !Object.hasOwn(replacements, symbol)) {
-        return ''
-      }
-
-      return ` ${symbol} `
-    })
-  }
-
-  // 2. Transliterate (Unicode → ASCII)
-  if (custom === undefined && replacements === EMPTY_REPLACEMENTS) {
-    result = transliterate(result)
-  } else {
-    const transliterateOptions: TransliterateOptions = { replacements }
-    if (locale !== undefined) transliterateOptions.locale = locale
-    if (custom !== undefined) transliterateOptions.custom = custom
-    result = transliterate(result, transliterateOptions)
-  }
-
-  // 3. Preserve leading/trailing separators if trim: false
+  // Synthetic boundaries use a control marker that separateWords always
+  // consumes. This keeps them distinct from literal input edge characters.
   let leadingSep = ''
   let trailingSep = ''
+
+  // Apply explicit removals to the raw input. A removed character is a word
+  // boundary so adjacent words do not merge.
+  let result = remove ? applyRemove(input, remove) : input
+
+  // 1. Give custom logic the unmodified text (after explicit removals), then
+  // apply replacements atomically. Replacement values still go through the
+  // built-in transliterator, and matches containing semantic symbols remain
+  // word boundaries.
+  if (typeof custom === 'function') {
+    result = custom(result)
+  }
+
+  if (replacements !== EMPTY_REPLACEMENTS) {
+    result = applyReplacements(
+      result,
+      replacements,
+      undefined,
+      (match, replacement) => {
+        const value = transliterate(replacement)
+        return SEMANTIC_SYMBOL_CANDIDATE.test(match)
+          ? `${SYNTHETIC_BOUNDARY}${value}${SYNTHETIC_BOUNDARY}`
+          : value
+      }
+    )
+  }
+
+  // Capture literal processed edges before built-in symbol handling adds more
+  // synthetic boundaries. Matching the trailing edge after the leading edge
+  // prevents overlap for separator-only input.
   if (!trim) {
-    // Detect leading separators
     const leadingMatch = result.match(LEADING_SEPARATOR)
     if (leadingMatch) leadingSep = leadingMatch[0]
 
-    // Detect trailing separators
-    const trailingMatch = result.match(TRAILING_SEPARATOR)
+    const withoutLeading = result.slice(leadingSep.length)
+    const trailingMatch = withoutLeading.match(TRAILING_SEPARATOR)
     if (trailingMatch) trailingSep = trailingMatch[0]
   }
 
-  // 4. Separate words (pass preserve to avoid splitting on preserved chars)
-  const words = separateWords(result, preserve)
+  // 2. Add spaces around remaining built-in symbol-to-word characters. Strict
+  // mode removes symbols that explicit replacements did not consume.
+  if (SEMANTIC_SYMBOL_CANDIDATE.test(result)) {
+    result = result.replace(
+      SEMANTIC_SYMBOL_PATTERN,
+      symbol => strict
+        ? ''
+        : `${SYNTHETIC_BOUNDARY}${symbol}${SYNTHETIC_BOUNDARY}`
+    )
+  }
 
-  // 5. Join with separators
+  // 3. Apply built-in transliteration (Unicode → ASCII).
+  result = transliterate(result)
+
+  // 4. Remove all processed edge separators when trim is false. Literal input
+  // edges are restored later; this also discards synthetic boundary spaces.
+  if (!trim) {
+    const leadingMatch = result.match(LEADING_SEPARATOR)
+    if (leadingMatch) {
+      result = result.slice(leadingMatch[0].length)
+    }
+
+    const trailingMatch = result.match(TRAILING_SEPARATOR)
+    if (trailingMatch) {
+      result = result.slice(0, -trailingMatch[0].length)
+    }
+  }
+
+  // 5. Separate words (pass preserve to avoid splitting on preserved chars)
+  const words = separateWords(result, normalizedPreserve)
+
+  // 6. Join with separators
   result = words.join(separator)
 
-  // 6. Convert to lowercase before final sanitization. Locale-aware casing can
+  // 7. Convert to lowercase before final sanitization. Locale-aware casing can
   // create new Unicode characters (for example I -> ı in Turkish).
   if (lowercase) {
     result = locale
@@ -176,15 +264,12 @@ export function slug(
     }
   }
 
-  // 7. Sanitize (remove unwanted chars)
+  // 8. Sanitize (remove unwanted chars)
   const sanitizePreserve = separator.length === 0
-    ? preserve
-    : preserve.length === 0
-      ? PRESERVE_BY_SEPARATOR[separator]!
-      : preserve.includes(separator)
-        ? preserve
-        : [...preserve, separator]
-  if (!strict && separator === '-' && preserve.length === 0) {
+    ? normalizedPreserve
+    : PRESERVE_BY_MASK[preserveMask | getPreserveBit(separator)]!
+  const beforeSanitize = result
+  if (!strict && separator === '-' && normalizedPreserve.length === 0) {
     result = sanitize(result)
   } else {
     const sanitizeOptions: SanitizeOptions = {
@@ -195,21 +280,25 @@ export function slug(
     result = sanitize(result, sanitizeOptions)
   }
 
-  // 8. Collapse multiple consecutive separators (always)
+  // Sanitization can reveal a new letter-number boundary (for example a!1).
+  // Reapply only number boundaries so punctuation inside names remains literal.
+  if (result !== beforeSanitize) {
+    result = separateNumberBoundaries(result, separator)
+  }
+
+  // 9. Collapse multiple consecutive separators (always)
   result = collapseSeparator(result, separator)
 
-  // 9. Trim leading/trailing separators (if enabled)
+  // 10. Trim leading/trailing separators (if enabled)
   if (trim) {
     result = trimSeparator(result, separator)
   } else {
     // If trim is false, add back preserved leading/trailing separators
     if (leadingSep) {
-      // Replace leading separators with the configured separator
-      result = separator.repeat(leadingSep.length) + result
+      result = restoreEdge(leadingSep, separator, normalizedPreserve) + result
     }
     if (trailingSep) {
-      // Replace trailing separators with the configured separator
-      result += separator.repeat(trailingSep.length)
+      result += restoreEdge(trailingSep, separator, normalizedPreserve)
     }
   }
 

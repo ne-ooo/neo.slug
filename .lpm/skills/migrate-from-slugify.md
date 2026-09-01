@@ -51,22 +51,22 @@ slug('Hello World', { lowercase: false })  // 'Hello-World'
 slugify(str, {
   replacement: '-',      // → separator: '-'
   lower: true,           // → lowercase: true (default in neo.slug)
-  strict: true,          // → strict: true
+  strict: true,          // → strict: true; semantic-symbol behavior differs
   trim: true,            // → trim: true
-  remove: /[*+~]/g,      // → remove: /[*+~]/g (same)
-  locale: 'de',          // → locale: 'de'
+  remove: /[*+~]/g,      // → preprocess if matches must concatenate
+  locale: 'de',          // → no direct transliteration equivalent
 })
 
-// Equivalent in neo.slug:
-slug(str, {
+// Preserve slugify's remove behavior by deleting matches before slugging:
+slug(str.replace(/[*+~]/g, ''), {
   separator: '-',
   lowercase: true,
   strict: true,
   trim: true,
-  remove: /[*+~]/g,
-  locale: 'de',
 })
 ```
+
+neo.slug's `remove` matches become word boundaries instead of concatenating the surrounding text. Use `remove` directly when that boundary is wanted. Strict mode also differs: slugify applies its character map before strict filtering, while neo.slug removes built-in semantic symbols unless you provide explicit `replacements`. In neo.slug, `locale` controls lowercase conversion only; it does not select locale-specific transliteration. Use `replacements` or `custom` when output such as German `ä` → `ae` is required.
 
 ### Character Map (slugify.extend)
 
@@ -133,18 +133,22 @@ slugify(str, {
   separator: '-',             // → separator: '-' (same)
   lowercase: true,            // → lowercase: true (same)
   decamelize: true,           // → automatic (always on when no separators)
-  preserveLeadingUnderscore: false,  // → preserve: ['_'] + trim: false
-  preserveTrailingDash: false,       // → trim: false
+  preserveLeadingUnderscore: true,   // → closest: preserve: ['_'] (broader)
+  preserveTrailingDash: true,        // → closest: trim: false (broader)
   customReplacements: [['♥', 'heart']],  // → replacements: { '♥': 'heart' }
 })
 
-// Equivalent in neo.slug:
+// Closest neo.slug configuration (with broader edge preservation):
 slug(str, {
   separator: '-',
   lowercase: true,
+  preserve: ['_'],
+  trim: false,
   replacements: { '♥': 'heart' },
 })
 ```
+
+The edge options do not have exact one-option equivalents. `preserve: ['_']` keeps underscores anywhere, not only one leading underscore. `trim: false` keeps all supported input edge separators and their counts, not only one trailing dash. If exact output compatibility matters, add application-specific preprocessing or postprocessing and test repeated, internal, leading, and trailing separators.
 
 ### Custom Replacements Format
 
@@ -249,14 +253,7 @@ slug('Hello 世界', {
 
 ## Performance Comparison
 
-| Scenario | neo.slug | slugify | @sindresorhus/slugify |
-|----------|----------|---------|----------------------|
-| Simple | 228K ops/s | 1.2M ops/s | 1.6K ops/s |
-| Unicode | 213K ops/s | 1M ops/s | 2.3K ops/s |
-| camelCase | 205K ops/s | 1M ops/s | 2.2K ops/s |
-| Complex | 172K ops/s | 367K ops/s | 1.8K ops/s |
-
-Run the included benchmark on the target runtime. The libraries do not produce equal results for all scripts and options.
+See `BENCHMARKS.md` for the latest measured results, environment, limitations, and reproduction command. Run the included benchmark on the target runtime. The libraries do not produce equal results for all scripts and options.
 
 ## Migration Checklist
 
@@ -274,7 +271,8 @@ Run the included benchmark on the target runtime. The libraries do not produce e
 - [ ] Replace `import slugify from '@sindresorhus/slugify'` with `import { slug } from '@lpm.dev/neo.slug'`
 - [ ] Replace `customReplacements: [['a','b']]` with `replacements: { a: 'b' }`
 - [ ] Remove `decamelize` option (automatic in neo.slug)
-- [ ] Replace `preserveLeadingUnderscore` with `preserve: ['_']` + `trim: false`
+- [ ] Review `preserveLeadingUnderscore`; `preserve: ['_']` is a broader mapping
+- [ ] Review `preserveTrailingDash`; `trim: false` is a broader mapping
 - [ ] Use `uniqueSlug()` with a database unique constraint and conflict retry
 - [ ] Remove `@sindresorhus/slugify` from dependencies
 - [ ] Add custom transliteration for Greek, Cyrillic, Arabic, or CJK input

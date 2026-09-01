@@ -10,14 +10,14 @@ The latest run used Node.js 26.5.0 and the locally resolved dependencies on macO
 
 | Scenario | neo.slug | slugify | @sindresorhus/slugify |
 | --- | ---: | ---: | ---: |
-| Simple strings | 3,194,756 ops/s | 1,639,989 ops/s | 2,925 ops/s |
-| Special characters | 1,756,686 ops/s | 1,499,299 ops/s | 2,393 ops/s |
-| German text | 1,224,574 ops/s | 1,476,467 ops/s | 2,078 ops/s |
-| camelCase | 910,622 ops/s | 1,197,977 ops/s | 2,131 ops/s |
-| Long strings | 1,048,412 ops/s | 331,095 ops/s | 2,198 ops/s |
-| Complex content | 514,685 ops/s | 567,133 ops/s | 2,517 ops/s |
-| Strict mode | 1,511,697 ops/s | 895,802 ops/s | 1,970 ops/s |
-| Custom separator | 1,850,350 ops/s | 1,016,284 ops/s | 1,899 ops/s |
+| Simple strings | 3,655,139 ops/s | 2,028,057 ops/s | 3,295 ops/s |
+| Special characters | 1,792,017 ops/s | 1,622,991 ops/s | 3,230 ops/s |
+| German text | 1,824,675 ops/s | 1,743,066 ops/s | 3,246 ops/s |
+| camelCase | 1,713,940 ops/s | 1,928,416 ops/s | 3,234 ops/s |
+| Long strings | 1,607,845 ops/s | 461,123 ops/s | 3,096 ops/s |
+| Complex content | 708,129 ops/s | 690,938 ops/s | 3,126 ops/s |
+| Strict mode | 2,394,123 ops/s | 1,389,265 ops/s | 3,282 ops/s |
+| Custom separator | 2,964,226 ops/s | 1,398,631 ops/s | 3,374 ops/s |
 
 These results apply only to this run. Hardware, Node.js, package versions, options, and input text change the results.
 
@@ -27,14 +27,14 @@ The baseline and optimized measurements came from separate runs in the same envi
 
 | Scenario | Baseline | Optimized | Ratio |
 | --- | ---: | ---: | ---: |
-| Simple strings | 858,993 ops/s | 3,194,756 ops/s | 3.72x |
-| Special characters | 611,203 ops/s | 1,756,686 ops/s | 2.87x |
-| German text | 585,014 ops/s | 1,224,574 ops/s | 2.09x |
-| camelCase | 574,181 ops/s | 910,622 ops/s | 1.59x |
-| Long strings | 542,373 ops/s | 1,048,412 ops/s | 1.93x |
-| Complex content | 403,837 ops/s | 514,685 ops/s | 1.27x |
-| Strict mode | 697,002 ops/s | 1,511,697 ops/s | 2.17x |
-| Custom separator | 689,582 ops/s | 1,850,350 ops/s | 2.68x |
+| Simple strings | 858,993 ops/s | 3,655,139 ops/s | 4.26x |
+| Special characters | 611,203 ops/s | 1,792,017 ops/s | 2.93x |
+| German text | 585,014 ops/s | 1,824,675 ops/s | 3.12x |
+| camelCase | 574,181 ops/s | 1,713,940 ops/s | 2.99x |
+| Long strings | 542,373 ops/s | 1,607,845 ops/s | 2.96x |
+| Complex content | 403,837 ops/s | 708,129 ops/s | 1.75x |
+| Strict mode | 697,002 ops/s | 2,394,123 ops/s | 3.44x |
+| Custom separator | 689,582 ops/s | 2,964,226 ops/s | 4.30x |
 
 These ratios apply only to these two runs. They do not guarantee application performance.
 
@@ -46,6 +46,9 @@ These ratios apply only to these two runs. They do not guarantee application per
 - Default options and separator preserve lists reuse shared objects.
 - Repeated separators collapse with one compiled pattern pass.
 - A preset slugger does not copy its options when a call has no overrides.
+- Immutable custom replacement maps reuse their compiled expressions.
+- Acronym splitting uses fixed-width matching for linear all-uppercase input.
+- Synchronous available-slug checks avoid unnecessary Promise suspension.
 
 ## Run the Benchmark
 

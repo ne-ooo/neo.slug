@@ -73,6 +73,14 @@ describe('sanitize()', () => {
       expect(sanitize('a.b_c', { preserve: ['.', '_'] })).toBe('a.b_c')
     })
 
+    it('escapes hyphens in combined preserve character classes', () => {
+      expect(sanitize('a>b/c', { preserve: ['-', '_', '~'] })).toBe('abc')
+      expect(sanitize('a>b/c', {
+        preserve: ['-', '_', '~'],
+        strict: true,
+      })).toBe('abc')
+    })
+
     it('strict + preserve keeps alphanumeric plus preserved chars', () => {
       expect(sanitize('Hello.World!', { strict: true, preserve: ['.'] })).toBe('Hello.World')
     })
@@ -146,6 +154,11 @@ describe('separateWords()', () => {
 
     it('splits consecutive caps before lowercase', () => {
       expect(separateWords('FOOBar')).toEqual(['FOO', 'Bar'])
+    })
+
+    it('handles long all-uppercase input without backtracking', { timeout: 500 }, () => {
+      const input = 'A'.repeat(80_000)
+      expect(separateWords(input)).toEqual([input])
     })
   })
 

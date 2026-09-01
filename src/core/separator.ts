@@ -6,7 +6,8 @@ import {
 } from '../utils/constants.js'
 
 const EXISTING_SEPARATOR = /[\s\-_./\\]/
-const NUMBER = /\d/
+const NUMBER_BOUNDARY_CANDIDATE = /[A-Za-z]\d|\d[A-Za-z]/
+const WORD_BOUNDARY = '\0'
 const SEPARATOR_PATTERNS: Array<RegExp | undefined> = []
 
 const PRESERVE_HYPHEN = 1
@@ -31,7 +32,9 @@ function getSeparatorPattern(preserve: readonly string[]): RegExp {
     return cached
   }
 
-  let pattern = '\\s'
+  // A NUL is an internal boundary marker and can never be preserved as a URL
+  // separator. It also makes literal input control characters a boundary.
+  let pattern = '\\0\\s'
   if (!(mask & PRESERVE_HYPHEN)) pattern += '\\-'
   if (!(mask & PRESERVE_UNDERSCORE)) pattern += '_'
   if (!(mask & PRESERVE_DOT)) pattern += '.'
@@ -79,25 +82,35 @@ export function separateWords(
   let result = input
 
   // Always apply number-letter boundary detection (even with existing separators)
-  if (NUMBER.test(result)) {
-    result = result
-      // Handle letter followed by number: foo2 → foo-2, ES6 → ES-6
-      .replace(LETTER_NUMBER, '$1-$2')
-      // Handle number followed by letter: 2Bar → 2-Bar, 256GB → 256-GB
-      .replace(NUMBER_LETTER, '$1-$2')
-  }
+  result = separateNumberBoundaries(result, WORD_BOUNDARY)
 
   // Only apply camelCase splitting if there are no existing separators
   if (!hasExistingSeparators) {
     result = result
-      // Handle consecutive uppercase followed by lowercase: FOOBar → FOO-Bar
-      .replace(CONSECUTIVE_CAPS, '$1-$2')
-      // Handle lowercase followed by uppercase: fooBar → foo-Bar
-      .replace(CAMEL_CASE, '$1-$2')
+      // Handle consecutive uppercase followed by lowercase: FOOBar → FOO Bar
+      .replace(CONSECUTIVE_CAPS, `$1${WORD_BOUNDARY}$2`)
+      // Handle lowercase followed by uppercase: fooBar → foo Bar
+      .replace(CAMEL_CASE, `$1${WORD_BOUNDARY}$2`)
   }
 
-  // Split on separators and filter empty strings
-  return result
-    .split(getSeparatorPattern(preserve))
-    .filter(word => word.length > 0)
+  // The `+` pattern can produce empty entries only at the two boundaries.
+  // Remove those entries in place instead of allocating a filtered array.
+  const words = result.split(getSeparatorPattern(preserve))
+  if (words.at(-1) === '') words.pop()
+  if (words[0] === '') words.shift()
+  return words
+}
+
+/** Add a boundary between adjacent ASCII letters and numbers. */
+export function separateNumberBoundaries(
+  input: string,
+  boundary: string
+): string {
+  if (!NUMBER_BOUNDARY_CANDIDATE.test(input)) {
+    return input
+  }
+
+  return input
+    .replace(LETTER_NUMBER, `$1${boundary}$2`)
+    .replace(NUMBER_LETTER, `$1${boundary}$2`)
 }

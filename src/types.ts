@@ -29,7 +29,7 @@ export interface SlugOptions {
   trim?: boolean
 
   /**
-   * Locale for case conversion and transliteration
+   * Locale for case conversion
    * @example 'en', 'de', 'fr'
    */
   locale?: string
@@ -48,7 +48,7 @@ export interface SlugOptions {
   remove?: RegExp
 
   /**
-   * Atomic, literal character replacements
+   * Atomic, literal string replacements
    * @example { '♥': 'love', '&': 'and' }
    */
   replacements?: Record<string, string>
@@ -64,7 +64,6 @@ export interface SlugOptions {
  * Options for transliteration only
  */
 export interface TransliterateOptions {
-  locale?: string
   replacements?: Record<string, string>
   custom?: (input: string) => string
 }

@@ -3,7 +3,7 @@ import {
   ALPHANUMERIC_ONLY,
   applyReplacements,
   EMPTY_REPLACEMENTS,
-  escapeRegex,
+  escapeCharacterClass,
 } from '../utils/constants.js'
 
 const SAFE_PRESERVE = /^[-._~]{0,4}$/
@@ -15,7 +15,7 @@ function createSanitizePattern(preserveChars: string, strict: boolean): RegExp {
     return ALPHANUMERIC_ONLY(preserveChars)
   }
 
-  const escapedPreserve = escapeRegex(preserveChars)
+  const escapedPreserve = escapeCharacterClass(preserveChars)
   return new RegExp(`[^a-zA-Z0-9 \\-${escapedPreserve}]`, 'gu')
 }
 

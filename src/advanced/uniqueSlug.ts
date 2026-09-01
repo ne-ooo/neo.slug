@@ -44,7 +44,7 @@ function getCandidate(
 ): string {
   return attempt === 1
     ? baseSlug
-    : `${baseSlug}${separator}${attempt}`
+    : `${baseSlug}${baseSlug.endsWith(separator) ? '' : separator}${attempt}`
 }
 
 function getBaseSlug(input: string, options: UniqueSlugOptions): string {
@@ -92,22 +92,24 @@ export async function uniqueSlug(
 ): Promise<string> {
   // The synchronous path makes each Set check-and-add operation atomic within
   // the current JavaScript agent. No await can split the reservation step.
-  if (checker instanceof Set) {
+  if (typeof checker !== 'function') {
     return uniqueSlugSync(input, checker, options)
   }
 
-  const maxAttempts = getMaxAttempts(options)
-  const { signal } = options
-  const separator = options.separator ?? '-'
+  const snapshotOptions: UniqueSlugOptions = { ...options }
+  const maxAttempts = getMaxAttempts(snapshotOptions)
+  const { signal } = snapshotOptions
+  const separator = snapshotOptions.separator ?? '-'
 
   throwIfAborted(signal)
-  const baseSlug = getBaseSlug(input, options)
+  const baseSlug = getBaseSlug(input, snapshotOptions)
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     throwIfAborted(signal)
 
     const candidate = getCandidate(baseSlug, separator, attempt)
-    const exists = await checker(candidate, signal)
+    const checked = checker(candidate, signal)
+    const exists = typeof checked === 'boolean' ? checked : await checked
 
     throwIfAborted(signal)
 
@@ -137,12 +139,13 @@ export function uniqueSlugSync(
   reserved: Set<string>,
   options: UniqueSlugOptions = {}
 ): string {
-  const maxAttempts = getMaxAttempts(options)
-  const { signal } = options
-  const separator = options.separator ?? '-'
+  const snapshotOptions: UniqueSlugOptions = { ...options }
+  const maxAttempts = getMaxAttempts(snapshotOptions)
+  const { signal } = snapshotOptions
+  const separator = snapshotOptions.separator ?? '-'
 
   throwIfAborted(signal)
-  const baseSlug = getBaseSlug(input, options)
+  const baseSlug = getBaseSlug(input, snapshotOptions)
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     throwIfAborted(signal)
