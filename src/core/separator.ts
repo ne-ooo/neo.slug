@@ -1,14 +1,17 @@
 import {
-  CAMEL_CASE,
-  CONSECUTIVE_CAPS,
-  LETTER_NUMBER,
-  NUMBER_LETTER,
-} from '../utils/constants.js'
+  ASCII_CLASS,
+  CHAR_DIGIT,
+  CHAR_LOWER,
+  CHAR_UPPER,
+  EMPTY_PRESERVE,
+  FLAG_EXISTING_SEP,
+  isUnicodeWhitespace,
+} from '../utils/tables.js'
 
-const EXISTING_SEPARATOR = /[\s\-_./\\]/
-const NUMBER_BOUNDARY_CANDIDATE = /[A-Za-z]\d|\d[A-Za-z]/
-const WORD_BOUNDARY = '\0'
-const SEPARATOR_PATTERNS: Array<RegExp | undefined> = []
+const LOCAL_CHAR_LOWER = CHAR_LOWER
+const LOCAL_CHAR_UPPER = CHAR_UPPER
+const LOCAL_CHAR_DIGIT = CHAR_DIGIT
+const LOCAL_FLAG_EXISTING_SEP = FLAG_EXISTING_SEP
 
 const PRESERVE_HYPHEN = 1
 const PRESERVE_UNDERSCORE = 2
@@ -16,7 +19,7 @@ const PRESERVE_DOT = 4
 const PRESERVE_SLASH = 8
 const PRESERVE_BACKSLASH = 16
 
-function getSeparatorPattern(preserve: readonly string[]): RegExp {
+function getPreserveMask(preserve: Iterable<string>): number {
   let mask = 0
 
   for (const character of preserve) {
@@ -27,23 +30,26 @@ function getSeparatorPattern(preserve: readonly string[]): RegExp {
     else if (character === '\\') mask |= PRESERVE_BACKSLASH
   }
 
-  const cached = SEPARATOR_PATTERNS[mask]
-  if (cached) {
-    return cached
+  return mask
+}
+
+function hasExistingSeparatorFrom(
+  input: string,
+  start: number,
+  asciiClass: Uint8Array
+): boolean {
+  const len = input.length
+  for (let i = start; i < len; i++) {
+    const code = input.charCodeAt(i)
+    if (code < 128) {
+      if ((asciiClass[code]! & LOCAL_FLAG_EXISTING_SEP) !== 0) {
+        return true
+      }
+    } else if (isUnicodeWhitespace(code)) {
+      return true
+    }
   }
-
-  // A NUL is an internal boundary marker and can never be preserved as a URL
-  // separator. It also makes literal input control characters a boundary.
-  let pattern = '\\0\\s'
-  if (!(mask & PRESERVE_HYPHEN)) pattern += '\\-'
-  if (!(mask & PRESERVE_UNDERSCORE)) pattern += '_'
-  if (!(mask & PRESERVE_DOT)) pattern += '.'
-  if (!(mask & PRESERVE_SLASH)) pattern += '/'
-  if (!(mask & PRESERVE_BACKSLASH)) pattern += '\\\\'
-
-  const compiled = new RegExp(`[${pattern}]+`, 'g')
-  SEPARATOR_PATTERNS[mask] = compiled
-  return compiled
+  return false
 }
 
 /**
@@ -69,35 +75,152 @@ function getSeparatorPattern(preserve: readonly string[]): RegExp {
  */
 export function separateWords(
   input: string,
-  preserve: readonly string[] = []
+  preserve: readonly string[] = EMPTY_PRESERVE
 ): string[] {
   if (!input || input.length === 0) {
     return []
   }
 
-  // Check if input already contains common separators
-  // If it does, do not apply camelCase splitting (preserves proper nouns like "JavaScript")
-  const hasExistingSeparators = EXISTING_SEPARATOR.test(input)
-
-  let result = input
-
-  // Always apply number-letter boundary detection (even with existing separators)
-  result = separateNumberBoundaries(result, WORD_BOUNDARY)
-
-  // Only apply camelCase splitting if there are no existing separators
-  if (!hasExistingSeparators) {
-    result = result
-      // Handle consecutive uppercase followed by lowercase: FOOBar → FOO Bar
-      .replace(CONSECUTIVE_CAPS, `$1${WORD_BOUNDARY}$2`)
-      // Handle lowercase followed by uppercase: fooBar → foo Bar
-      .replace(CAMEL_CASE, `$1${WORD_BOUNDARY}$2`)
+  if (typeof input !== 'string') {
+    throw new TypeError('Expected input to be a string')
   }
 
-  // The `+` pattern can produce empty entries only at the two boundaries.
-  // Remove those entries in place instead of allocating a filtered array.
-  const words = result.split(getSeparatorPattern(preserve))
-  if (words.at(-1) === '') words.pop()
-  if (words[0] === '') words.shift()
+  const asciiClass = ASCII_CLASS
+  const len = input.length
+  const preserveMask = preserve === EMPTY_PRESERVE ? 0 : getPreserveMask(preserve)
+  const words: string[] = []
+
+  // prevKind: 0 = other/none, 1 = lower, 2 = upper, 3 = digit
+  let prevKind = 0
+  let runUpper = 0
+  let wordStart = -1
+  let hasSep = false
+  let camelSplit = false
+
+  for (let i = 0; i < len; i++) {
+    const code = input.charCodeAt(i)
+
+    // Fast ASCII hot paths: lowercase, uppercase, space, digit
+    if (code >= 97 && code <= 122) {
+      if (wordStart === -1) {
+        wordStart = i
+      } else if (prevKind === LOCAL_CHAR_DIGIT) {
+        words.push(input.slice(wordStart, i))
+        wordStart = i
+      } else if (runUpper >= 2 && !hasSep) {
+        if (!camelSplit) {
+          if (hasExistingSeparatorFrom(input, i + 1, asciiClass)) {
+            hasSep = true
+          } else {
+            camelSplit = true
+          }
+        }
+        if (camelSplit) {
+          words.push(input.slice(wordStart, i - 1))
+          wordStart = i - 1
+        }
+      }
+      prevKind = LOCAL_CHAR_LOWER
+      runUpper = 0
+      continue
+    }
+
+    if (code >= 65 && code <= 90) {
+      if (wordStart === -1) {
+        wordStart = i
+        runUpper = 1
+      } else if (prevKind === LOCAL_CHAR_DIGIT) {
+        words.push(input.slice(wordStart, i))
+        wordStart = i
+        runUpper = 1
+      } else {
+        if (prevKind === LOCAL_CHAR_LOWER && !hasSep) {
+          if (!camelSplit) {
+            if (hasExistingSeparatorFrom(input, i + 1, asciiClass)) {
+              hasSep = true
+            } else {
+              camelSplit = true
+            }
+          }
+          if (camelSplit) {
+            words.push(input.slice(wordStart, i))
+            wordStart = i
+          }
+        }
+        runUpper = prevKind === LOCAL_CHAR_UPPER ? runUpper + 1 : 1
+      }
+      prevKind = LOCAL_CHAR_UPPER
+      continue
+    }
+
+    if (code === 32) {
+      if (wordStart !== -1) {
+        words.push(input.slice(wordStart, i))
+        wordStart = -1
+      }
+      hasSep = true
+      prevKind = 0
+      runUpper = 0
+      continue
+    }
+
+    if (code >= 48 && code <= 57) {
+      if (wordStart === -1) {
+        wordStart = i
+      } else if (prevKind === LOCAL_CHAR_LOWER || prevKind === LOCAL_CHAR_UPPER) {
+        words.push(input.slice(wordStart, i))
+        wordStart = i
+      }
+      prevKind = LOCAL_CHAR_DIGIT
+      runUpper = 0
+      continue
+    }
+
+    // Remaining ASCII separators, preserved separators, and Unicode whitespace
+    let isSep = false
+    if (code < 128) {
+      if (code === 0) {
+        isSep = true
+      } else if ((asciiClass[code]! & LOCAL_FLAG_EXISTING_SEP) !== 0) {
+        hasSep = true
+        if (preserveMask === 0) {
+          isSep = true
+        } else if (code === 45) {
+          isSep = (preserveMask & PRESERVE_HYPHEN) === 0
+        } else if (code === 95) {
+          isSep = (preserveMask & PRESERVE_UNDERSCORE) === 0
+        } else if (code === 46) {
+          isSep = (preserveMask & PRESERVE_DOT) === 0
+        } else if (code === 47) {
+          isSep = (preserveMask & PRESERVE_SLASH) === 0
+        } else if (code === 92) {
+          isSep = (preserveMask & PRESERVE_BACKSLASH) === 0
+        } else {
+          isSep = true
+        }
+      }
+    } else if (isUnicodeWhitespace(code)) {
+      isSep = true
+      hasSep = true
+    }
+
+    if (isSep) {
+      if (wordStart !== -1) {
+        words.push(input.slice(wordStart, i))
+        wordStart = -1
+      }
+    } else if (wordStart === -1) {
+      wordStart = i
+    }
+
+    prevKind = 0
+    runUpper = 0
+  }
+
+  if (wordStart !== -1) {
+    words.push(input.slice(wordStart))
+  }
+
   return words
 }
 
@@ -106,11 +229,39 @@ export function separateNumberBoundaries(
   input: string,
   boundary: string
 ): string {
-  if (!NUMBER_BOUNDARY_CANDIDATE.test(input)) {
+  const len = input.length
+  if (len < 2 || boundary.length === 0) {
     return input
   }
 
-  return input
-    .replace(LETTER_NUMBER, `$1${boundary}$2`)
-    .replace(NUMBER_LETTER, `$1${boundary}$2`)
+  let out = ''
+  let sliceStart = 0
+  // prevType: 0 = other, 1 = letter, 2 = digit
+  let prevType = 0
+
+  for (let i = 0; i < len; i++) {
+    const code = input.charCodeAt(i)
+    let type = 0
+    if (code >= 48 && code <= 57) {
+      type = 2
+    } else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+      type = 1
+    }
+
+    if (
+      (prevType === 1 && type === 2)
+      || (prevType === 2 && type === 1)
+    ) {
+      out += input.slice(sliceStart, i) + boundary
+      sliceStart = i
+    }
+
+    prevType = type
+  }
+
+  if (sliceStart === 0) {
+    return input
+  }
+
+  return out + input.slice(sliceStart)
 }

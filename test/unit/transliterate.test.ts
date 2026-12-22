@@ -236,5 +236,26 @@ describe('transliterate()', () => {
     it('should preserve spaces and basic punctuation', () => {
       expect(transliterate('Hello, World!')).toBe('Hello, World!')
     })
+
+    it('should handle Romanian, unchanged Latin-1/Ext-A, astral emoji, and decomposed combining marks', () => {
+      expect(transliterate('ȘșȚț')).toBe('SsTt')
+      expect(transliterate('Ð×þ¡Ħ')).toBe('Ð×þ¡Ħ')
+      expect(transliterate('🚀')).toBe('🚀')
+      expect(transliterate('x🦄')).toBe('xunicorn')
+      expect(transliterate('e\u0301 a\u030a')).toBe('e a')
+      expect(transliterate('a'.repeat(200))).toBe('a'.repeat(200))
+      expect(transliterate(`${'a'.repeat(100)}e\u0301`)).toBe(`${'a'.repeat(100)}e`)
+      expect(RegExp.input).toBe('')
+      expect(transliterate(null as unknown as string)).toBe(null)
+      expect(transliterate(42 as unknown as string)).toBe(42)
+
+      const proto = Object.prototype as Record<string, unknown>
+      proto['custom'] = () => 'polluted'
+      try {
+        expect(transliterate('café')).toBe('cafe')
+      } finally {
+        delete proto['custom']
+      }
+    })
   })
 })

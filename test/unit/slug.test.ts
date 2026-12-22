@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { slug } from '../../src/core/slug.js'
+import { createAsciiDecoder, decodeAsciiFallback } from '../../src/utils/tables.js'
 
 describe('slug()', () => {
   describe('basic conversions', () => {
@@ -396,6 +400,173 @@ describe('slug()', () => {
       expect(slug('Русский текст')).toBe('')
       expect(slug('Ελληνικά')).toBe('')
       expect(slug('مرحبا بالعالم')).toBe('')
+    })
+
+    it('should handle Latin-1 multi-char mappings with camelCase and separators', () => {
+      expect(slug('ÅB')).toBe('aa-b')
+      expect(slug('AÅ')).toBe('a-aa')
+      expect(slug('AÅ', { lowercase: false })).toBe('A-Aa')
+      expect(slug('AÅ ')).toBe('aaa')
+      expect(slug('ÅB ')).toBe('aab')
+      expect(slug('ÆB')).toBe('ae-b')
+      expect(slug('ABß')).toBe('a-bss')
+      expect(slug('aßB')).toBe('ass-b')
+      expect(slug('aåB')).toBe('aaa-b')
+      expect(slug('aæB')).toBe('aae-b')
+      expect(slug('1Å2')).toBe('1-aa-2')
+      expect(slug('Ð×þ¡')).toBe('')
+      expect(slug('foo\u00a0Bar')).toBe('foo-bar')
+      expect(slug('fooBar\u00a0baz')).toBe('foobar-baz')
+      expect(slug('FOOBar\u00a0baz')).toBe('foobar-baz')
+    })
+
+    it('should handle Latin Extended-A, Romanian, BMP/astral symbols, and surrogates', () => {
+      expect(slug('ȘșȚț')).toBe('ss-tt')
+      expect(slug('Șș Țț')).toBe('ss-tt')
+      expect(slug('Łódź Kraków')).toBe('lodz-krakow')
+      expect(slug('aŁB')).toBe('a-lb')
+      expect(slug('ABł')).toBe('a-bl')
+      expect(slug('AB\u0126c')).toBe('abc')
+      expect(slug('£100 ¥200 © ® ™ € ☀ ★ ♥ ❤ ⭐')).toBe('pound-100-yen-200-c-r-tm-euro-sun-star-love-love-star')
+      expect(slug('🦄 🎉 🚀')).toBe('unicorn-party')
+      expect(slug('🦄 🎉 🚀', { strict: true })).toBe('')
+      expect(slug('a\ud800b')).toBe('ab')
+      expect(slug('a\udc00b')).toBe('ab')
+      expect(slug('a\ud8001')).toBe('a-1')
+      expect(slug('fooBar\u2003baz')).toBe('foobar-baz')
+      expect(slug('FOOBar\u2003baz')).toBe('foobar-baz')
+      expect(slug('AÅ\u2003')).toBe('aaa')
+      expect(slug('ÅB\u2003')).toBe('aab')
+      expect(slug('aŁB\u2003')).toBe('alb')
+      expect(slug('ABł\u2003')).toBe('abl')
+    })
+
+    it('should handle tilde, NUL, preserved chars, and strict symbol deletion parity', () => {
+      expect(slug('~a~', { separator: '~' })).toBe('a')
+      expect(slug('a ~ b', { separator: '~' })).toBe('a~b')
+      expect(slug('fooBar~baz', { separator: '~' })).toBe('foo~bar~baz')
+      expect(slug('~a~', { preserve: ['~'] })).toBe('~a~')
+      expect(slug('a ~ b', { preserve: ['~'] })).toBe('a-~-b')
+      expect(slug('a~1')).toBe('a-1')
+      expect(slug('aB\0cD')).toBe('a-b-c-d')
+      expect(slug('a@B', { strict: true })).toBe('a-b')
+      expect(slug('FOO@Bar', { strict: true })).toBe('foo-bar')
+      expect(slug('a!@B', { strict: true })).toBe('ab')
+      expect(slug('a - b', { separator: '_', preserve: ['-'] })).toBe('a_-_b')
+      expect(slug('a - b', { separator: '', preserve: ['-'] })).toBe('a-b')
+      expect(slug('a!1', { trim: false })).toBe('a-1')
+      expect(slug('1!a', { trim: false, separator: '' })).toBe('1a')
+      expect(slug('a!1', { locale: 'en' })).toBe('a-1')
+      expect(slug(' . ', { preserve: ['.'] })).toBe('')
+      expect(slug('..', { separator: '.', preserve: ['.'] })).toBe('')
+      expect(slug('...', { preserve: ['.'] })).toBe('...')
+    })
+
+    it('should handle long buffer growth across repeated expansions', () => {
+      const longSymbols = '%'.repeat(200)
+      expect(slug(longSymbols)).toBe(Array(200).fill('percent').join('-'))
+      const longInput = 'a'.repeat(9000)
+      expect(slug(longInput)).toBe(longInput)
+    })
+
+    it('should preserve strict-mode split surrogate joining and typographic punctuation', () => {
+      expect(slug('\ud83e@\udd84', { strict: true })).toBe('unicorn')
+      expect(slug('\ud83c@\udf89', { strict: true })).toBe('party')
+      expect(slug('\ud83e@\udd84', { strict: false })).toBe('at')
+      expect(slug('a\ud800b', { strict: true })).toBe('ab')
+      expect(slug('a\udc00b', { strict: true })).toBe('ab')
+      expect(slug('What’s Next — “Guide”…')).toBe('whats-next-guide')
+      expect(slug('fooBar\u2014baz')).toBe('foo-barbaz')
+    })
+
+    it('should keep trim: false linear on long internal separator runs', { timeout: 500 }, () => {
+      const input = `a${'-'.repeat(20_000)}b`
+      expect(slug(input, { trim: false })).toBe('a-b')
+      expect(slug('\u2003Hello\u2003', { trim: false })).toBe('-hello-')
+    })
+
+    it('should exercise general pipeline paths cleanly', () => {
+      expect(slug('', {})).toBe('')
+      expect(slug('\u2003\u3000')).toBe('')
+      expect(slug('  \u03a9  ')).toBe('')
+      expect(slug('a ! b', { locale: 'en' })).toBe('a-b')
+      expect(slug('! a !', { locale: 'en' })).toBe('a')
+      expect(slug('-a-', { locale: 'en' })).toBe('a')
+      expect(slug('a@b', { strict: true, locale: 'en' })).toBe('ab')
+      expect(slug('a b', { separator: '', locale: 'en' })).toBe('ab')
+      expect(slug('..', { preserve: ['.'], locale: 'en' })).toBe('')
+      expect(slug('.', { preserve: ['.'], locale: 'en' })).toBe('')
+      expect(slug('a\u03a9b', { separator: '' })).toBe('ab')
+      expect(slug('a ł')).toBe('a-l')
+      expect(slug('1ł')).toBe('1-l')
+      expect(slug('a Ł', { lowercase: false })).toBe('a-L')
+      expect(slug('1Ł', { lowercase: false })).toBe('1-L')
+      expect(() => slug(42 as unknown as string)).toThrow(TypeError)
+      expect(slug(false as unknown as string)).toBe('')
+    })
+
+    it('should release RegExp.input after remove matches and ignore polluted Object.prototype defaults', () => {
+      const large = `${'a'.repeat(100_000)}*`
+      expect(slug(large, { remove: /\*/g })).toBe('a'.repeat(100_000))
+      expect(RegExp.input).toBe('')
+
+      const proto = Object.prototype as Record<string, unknown>
+      proto['separator'] = '/'
+      proto['custom'] = () => 'polluted'
+      try {
+        expect(slug('Hello World')).toBe('hello-world')
+        expect(slug('Hello \u03a9 World')).toBe('hello-world')
+      } finally {
+        delete proto['separator']
+        delete proto['custom']
+      }
+    })
+
+    it('should decode ASCII cleanly in browser fallback and reject fake or copying Buffer shims', () => {
+      const short = new Uint8Array([104, 101, 108, 108, 111])
+      expect(decodeAsciiFallback(short, 5)).toBe('hello')
+      const long = new Uint8Array(9000).fill(97)
+      expect(decodeAsciiFallback(long, 9000)).toBe('a'.repeat(9000))
+
+      const scratch = new Uint8Array(16)
+      const copyingBuffer = Object.assign(() => {}, {
+        from: (ab: ArrayBufferLike, offset = 0, len = ab.byteLength) => {
+          const copy = Buffer.from(new Uint8Array(ab, offset, len).slice())
+          return copy
+        },
+        isBuffer: (v: unknown) => Buffer.isBuffer(v),
+      })
+      const fakeNotBuffer = Object.assign(() => {}, {
+        from: () => ({}),
+        isBuffer: () => false,
+      })
+      const throwingBuffer = Object.assign(() => {}, {
+        from: () => { throw new Error('boom') },
+        isBuffer: () => true,
+      })
+
+      for (const shim of [undefined, fakeNotBuffer, throwingBuffer, copyingBuffer]) {
+        const decode = createAsciiDecoder(scratch, shim)
+        scratch.set(short, 0)
+        expect(decode(scratch, 5)).toBe('hello')
+        expect(decode(long, 9000)).toBe('a'.repeat(9000))
+      }
+
+      const realDecode = createAsciiDecoder(scratch, Buffer)
+      scratch.set(short, 0)
+      expect(realDecode(scratch, 5)).toBe('hello')
+      expect(realDecode(long, 9000)).toBe('a'.repeat(9000))
+
+      const distSlugPath = resolve(process.cwd(), 'dist/slug.cjs')
+      if (existsSync(distSlugPath)) {
+        const cjsSrc = readFileSync(distSlugPath, 'utf8')
+        for (const fakeBuffer of [undefined, fakeNotBuffer, throwingBuffer, copyingBuffer]) {
+          const mod = { exports: {} as { slug?: typeof slug } }
+          runInNewContext(cjsSrc, { module: mod, exports: mod.exports, Buffer: fakeBuffer })
+          expect(mod.exports.slug!('Hello World')).toBe('hello-world')
+          expect(mod.exports.slug!('a'.repeat(9000))).toBe('a'.repeat(9000))
+        }
+      }
     })
   })
 })

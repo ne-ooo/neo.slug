@@ -6,6 +6,8 @@ import { slug } from '../core/slug.js'
 
 const DEFAULT_MAX_ATTEMPTS = 100
 const MAX_ATTEMPTS_LIMIT = 1000
+const EMPTY_UNIQUE_OPTIONS: UniqueSlugOptions =
+  /* @__PURE__ */ Object.freeze(Object.create(null)) as UniqueSlugOptions
 
 function getMaxAttempts(options: UniqueSlugOptions): number {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
@@ -48,7 +50,9 @@ function getCandidate(
 }
 
 function getBaseSlug(input: string, options: UniqueSlugOptions): string {
-  const baseSlug = slug(input, options)
+  const baseSlug = options === EMPTY_UNIQUE_OPTIONS
+    ? slug(input)
+    : slug(input, options)
 
   if (baseSlug.length === 0) {
     throw new Error('Cannot generate a slug candidate from empty or unsupported input')
@@ -88,7 +92,7 @@ function attemptsExhausted(maxAttempts: number): Error {
 export async function uniqueSlug(
   input: string,
   checker: ExistenceChecker,
-  options: UniqueSlugOptions = {}
+  options: UniqueSlugOptions = EMPTY_UNIQUE_OPTIONS
 ): Promise<string> {
   // The synchronous path makes each Set check-and-add operation atomic within
   // the current JavaScript agent. No await can split the reservation step.
@@ -96,7 +100,8 @@ export async function uniqueSlug(
     return uniqueSlugSync(input, checker, options)
   }
 
-  const snapshotOptions: UniqueSlugOptions = { ...options }
+  const snapshotOptions: UniqueSlugOptions =
+    options === EMPTY_UNIQUE_OPTIONS ? EMPTY_UNIQUE_OPTIONS : { ...options }
   const maxAttempts = getMaxAttempts(snapshotOptions)
   const { signal } = snapshotOptions
   const separator = snapshotOptions.separator ?? '-'
@@ -137,9 +142,10 @@ export async function uniqueSlug(
 export function uniqueSlugSync(
   input: string,
   reserved: Set<string>,
-  options: UniqueSlugOptions = {}
+  options: UniqueSlugOptions = EMPTY_UNIQUE_OPTIONS
 ): string {
-  const snapshotOptions: UniqueSlugOptions = { ...options }
+  const snapshotOptions: UniqueSlugOptions =
+    options === EMPTY_UNIQUE_OPTIONS ? EMPTY_UNIQUE_OPTIONS : { ...options }
   const maxAttempts = getMaxAttempts(snapshotOptions)
   const { signal } = snapshotOptions
   const separator = snapshotOptions.separator ?? '-'

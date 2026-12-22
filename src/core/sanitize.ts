@@ -5,10 +5,11 @@ import {
   EMPTY_REPLACEMENTS,
   escapeCharacterClass,
 } from '../utils/constants.js'
+import { EMPTY_PRESERVE } from '../utils/tables.js'
 
-const SAFE_PRESERVE = /^[-._~]{0,4}$/
-const SANITIZE_PATTERNS = new Map<string, RegExp>()
-const EMPTY_SANITIZE_OPTIONS: SanitizeOptions = Object.freeze({})
+const CLEAR_REGEXP_INPUT = /^/
+const EMPTY_SANITIZE_OPTIONS: SanitizeOptions =
+  /* @__PURE__ */ Object.freeze(Object.create(null)) as SanitizeOptions
 
 function createSanitizePattern(preserveChars: string, strict: boolean): RegExp {
   if (strict) {
@@ -19,20 +20,49 @@ function createSanitizePattern(preserveChars: string, strict: boolean): RegExp {
   return new RegExp(`[^a-zA-Z0-9 \\-${escapedPreserve}]`, 'gu')
 }
 
-function getSanitizePattern(preserveChars: string, strict: boolean): RegExp {
-  if (!SAFE_PRESERVE.test(preserveChars)) {
-    return createSanitizePattern(preserveChars, strict)
+/**
+ * Fast char-code sanitizer for safe preserve masks (bit 1='-', 2='.', 4='_', 8='~').
+ */
+export function sanitizeWithSafeMask(
+  input: string,
+  preserveMask: number,
+  strict: boolean
+): string {
+  const len = input.length
+  const allowSpace = !strict
+  const allowDash = !strict || (preserveMask & 1) !== 0
+  const allowDot = (preserveMask & 2) !== 0
+  const allowUnderscore = (preserveMask & 4) !== 0
+  const allowTilde = (preserveMask & 8) !== 0
+
+  let out = ''
+  let sliceStart = 0
+
+  for (let i = 0; i < len; i++) {
+    const code = input.charCodeAt(i)
+    const keep =
+      (code >= 97 && code <= 122)
+      || (code >= 65 && code <= 90)
+      || (code >= 48 && code <= 57)
+      || (allowDash && code === 45)
+      || (allowSpace && code === 32)
+      || (allowDot && code === 46)
+      || (allowUnderscore && code === 95)
+      || (allowTilde && code === 126)
+
+    if (!keep) {
+      if (sliceStart < i) {
+        out += input.slice(sliceStart, i)
+      }
+      sliceStart = i + 1
+    }
   }
 
-  const cacheKey = `${strict ? 's' : 'n'}:${preserveChars}`
-  let pattern = SANITIZE_PATTERNS.get(cacheKey)
-
-  if (!pattern) {
-    pattern = createSanitizePattern(preserveChars, strict)
-    SANITIZE_PATTERNS.set(cacheKey, pattern)
+  if (sliceStart === 0) {
+    return input
   }
 
-  return pattern
+  return sliceStart < len ? out + input.slice(sliceStart) : out
 }
 
 /**
@@ -53,7 +83,7 @@ export function sanitize(
   options: SanitizeOptions = EMPTY_SANITIZE_OPTIONS
 ): string {
   const {
-    preserve = [],
+    preserve = EMPTY_PRESERVE,
     remove,
     strict = false,
     replacements = EMPTY_REPLACEMENTS,
@@ -68,15 +98,58 @@ export function sanitize(
 
   // 2. Apply remove regex if provided
   if (remove) {
-    result = result.replace(remove, '')
+    try {
+      result = result.replace(remove, '')
+    } finally {
+      CLEAR_REGEXP_INPUT.test('')
+    }
   }
 
   // 3. Remove unwanted characters based on mode
-  const preserveChars = preserve.join('')
+  if (typeof result !== 'string' || !Array.isArray(preserve)) {
+    const preserveChars = preserve.join('')
+    try {
+      return result.replace(createSanitizePattern(preserveChars, strict), '')
+    } finally {
+      CLEAR_REGEXP_INPUT.test('')
+    }
+  }
 
-  // Strict mode keeps only alphanumeric and preserved characters. Non-strict
-  // mode also keeps spaces and hyphens.
-  result = result.replace(getSanitizePattern(preserveChars, strict), '')
+  const length = preserve.length
+  if (length === 0) {
+    return sanitizeWithSafeMask(result, 0, strict)
+  }
 
-  return result
+  // Inspect each preserve entry once; stay on the fast mask path when all
+  // entries are single URL-safe characters, otherwise build the exact
+  // character class without re-reading earlier elements.
+  let mask = 0
+  for (let i = 0; i < length; i++) {
+    const ch = preserve[i]
+    if (ch === '-') mask |= 1
+    else if (ch === '.') mask |= 2
+    else if (ch === '_') mask |= 4
+    else if (ch === '~') mask |= 8
+    else {
+      let preserveChars =
+        ((mask & 1) !== 0 ? '-' : '')
+        + ((mask & 2) !== 0 ? '.' : '')
+        + ((mask & 4) !== 0 ? '_' : '')
+        + ((mask & 8) !== 0 ? '~' : '')
+        + (ch == null ? '' : `${ch}`)
+      for (let j = i + 1; j < length; j++) {
+        const next = preserve[j]
+        if (next != null) {
+          preserveChars += `${next}`
+        }
+      }
+      try {
+        return result.replace(createSanitizePattern(preserveChars, strict), '')
+      } finally {
+        CLEAR_REGEXP_INPUT.test('')
+      }
+    }
+  }
+
+  return sanitizeWithSafeMask(result, mask, strict)
 }

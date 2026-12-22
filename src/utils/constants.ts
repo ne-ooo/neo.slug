@@ -7,7 +7,7 @@
  * - This map only includes characters that NFD does not handle
  * - Focuses on selected Latin-script characters and semantic symbols
  */
-export const DEFAULT_REPLACEMENTS: Readonly<Record<string, string>> = Object.freeze({
+export const DEFAULT_REPLACEMENTS: Readonly<Record<string, string>> = /* @__PURE__ */ Object.freeze({
   // Semantic symbol replacements
   '&': 'and',
   '©': 'c',
@@ -122,28 +122,20 @@ export const DEFAULT_REPLACEMENTS: Readonly<Record<string, string>> = Object.fre
 })
 
 /** Shared empty replacement map for allocation-free default options. */
-export const EMPTY_REPLACEMENTS: Record<string, string> = Object.freeze({})
+export const EMPTY_REPLACEMENTS: Record<string, string> =
+  /* @__PURE__ */ Object.freeze(Object.create(null)) as Record<string, string>
 
 /**
  * Built-in symbols that represent words in non-strict slugs.
  * Strict mode removes these unless the caller provides an explicit replacement.
  */
-export const SEMANTIC_SYMBOLS: readonly string[] = Object.freeze([
+export const SEMANTIC_SYMBOLS: readonly string[] = /* @__PURE__ */ Object.freeze([
   '&', '©', '®', '™', '♥', '❤',
   '@', '+', '%', '$', '#', '€', '£', '¥',
   '🦄', '☀', '⭐', '★', '🎉',
 ])
 
-/** Regex patterns for word separation. */
-export const CAMEL_CASE = /([a-z])([A-Z])/g
-// Keep both groups fixed-width. A greedy `[A-Z]+` makes all-uppercase input
-// take quadratic time while the engine backtracks in search of a lowercase
-// suffix.
-export const CONSECUTIVE_CAPS = /([A-Z])([A-Z][a-z])/g
-export const LETTER_NUMBER = /([a-zA-Z])(\d)/g
-export const NUMBER_LETTER = /(\d)([a-zA-Z])/g
-
-const REPLACEMENT_PATTERN_CACHE = new WeakMap<
+const REPLACEMENT_PATTERN_CACHE = /* @__PURE__ */ new WeakMap<
   Readonly<Record<string, string>>,
   RegExp | null
 >()
@@ -166,6 +158,8 @@ export function escapeCharacterClass(str: string): string {
   return escapeRegex(str).replace(/-/g, '\\-')
 }
 
+const CLEAR_REGEXP_INPUT = /^/
+
 /**
  * Apply a replacement map atomically and treat replacement values literally.
  */
@@ -179,14 +173,18 @@ export function applyReplacements(
     return input
   }
 
-  return input.replace(pattern, match => {
-    const replacement = replacements[match]
-    if (replacement === undefined) {
-      return match
-    }
+  try {
+    return input.replace(pattern, match => {
+      const replacement = replacements[match]
+      if (replacement === undefined) {
+        return match
+      }
 
-    return transform ? transform(match, replacement) : replacement
-  })
+      return transform ? transform(match, replacement) : replacement
+    })
+  } finally {
+    CLEAR_REGEXP_INPUT.test('')
+  }
 }
 
 /**

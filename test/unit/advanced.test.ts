@@ -380,4 +380,15 @@ describe('uniqueSlugSync()', () => {
     })).toThrow(/3 attempts/)
     expect(existing.size).toBe(3)
   })
+
+  it('should ignore inherited Object.prototype separator when options are omitted', async () => {
+    const proto = Object.prototype as Record<string, unknown>
+    proto['separator'] = '/'
+    try {
+      expect(uniqueSlugSync('Hello World', new Set(['hello-world']))).toBe('hello-world-2')
+      expect(await uniqueSlug('Hello World', async candidate => candidate === 'hello-world')).toBe('hello-world-2')
+    } finally {
+      delete proto['separator']
+    }
+  })
 })

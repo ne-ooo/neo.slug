@@ -26,12 +26,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Security
 
 - Removed quadratic regular-expression backtracking from acronym splitting on
-  long all-uppercase input.
+  long all-uppercase input and from trailing-separator edge matching when
+  `trim` is false.
 - Escaped preserved hyphens inside sanitizer character classes so option
   combinations cannot retain unsafe punctuation or path separators.
+- Hardened omitted default options across `slug()`, `transliterate()`,
+  `sanitize()`, `uniqueSlug()`, and `uniqueSlugSync()` to ignore inherited
+  `Object.prototype` properties.
 
 ### Performance
 
+- Added a single-pass byte-buffer fast path (with bounded lookahead on first
+  camelCase boundary) in `slug()` covering ASCII, Latin-1, Latin Extended-A,
+  Romanian letters, common typographic punctuation, semantic symbols, and astral
+  emoji/surrogates with zero regular expressions and zero intermediate arrays
+  (trades ~3.0–4.2 KB unminified gzip size for substantial throughput gains; see
+  `BENCHMARKS.md`).
+- Replaced the 88-branch built-in replacement regex in `transliterate()` with
+  direct table lookups, a fast pure-ASCII skip for longer strings, deferred NFD
+  normalization for unmapped code units `>= 0x0180`, and a linear combining-mark
+  scanner that avoids `RegExp.input` retention.
+- Replaced regex pipelines in `separateWords()`, `separateNumberBoundaries()`,
+  and safe-mask `sanitize()` with linear character-code scanners.
+- Eliminated per-call `preserve` array allocations, option-validation object
+  allocations, and empty-options cloning in `uniqueSlug()` / `uniqueSlugSync()`.
 - Cached compiled replacement patterns for immutable maps and prepared preset
   replacement maps once in `createSlugger`.
 - Snapshotted all `createSlugger` presets consistently at factory creation.

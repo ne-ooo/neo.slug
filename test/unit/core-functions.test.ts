@@ -88,6 +88,30 @@ describe('sanitize()', () => {
     it('handles preserved astral characters by code point', () => {
       expect(sanitize('🦄', { preserve: ['🦄'] })).toBe('🦄')
       expect(sanitize('🦅', { preserve: ['🦄'] })).toBe('')
+      expect(sanitize('a.🦄!', { preserve: ['.', '🦄'], strict: true })).toBe('a.🦄')
+      expect(sanitize('a._~-🦄!', { preserve: ['-', '.', '_', '~', '🦄', null as unknown as string] })).toBe('a._~-🦄')
+    })
+
+    it('reads each preserve element only once when falling back to regex', () => {
+      let reads = 0
+      const preserve = ['.', '🦄']
+      Object.defineProperty(preserve, 0, {
+        get: () => reads++ === 0 ? '.' : '/',
+      })
+      expect(sanitize('a.🦄/b', { preserve })).toBe('a.🦄b')
+      expect(reads).toBe(1)
+    })
+
+    it('preserves runtime parity for non-string inputs and non-array/Symbol preserve', () => {
+      expect(() => sanitize(42 as unknown as string)).toThrow(TypeError)
+      expect(() => sanitize('a.b', { preserve: '.' as unknown as string[] })).toThrow(TypeError)
+      expect(() => sanitize('a.b', { preserve: [Symbol('x') as unknown as string] })).toThrow(TypeError)
+      expect(() => sanitize('a.b', { preserve: ['.', Symbol('x') as unknown as string] })).toThrow(TypeError)
+      expect(sanitize('a.🦄b', { preserve: ['🦄', 'x'] })).toBe('a🦄b')
+      expect(sanitize('a.🦄b', { preserve: ['.', '🦄', null as unknown as string] })).toBe('a.🦄b')
+      expect(sanitize('a!b', { preserve: [null as unknown as string] })).toBe('ab')
+      expect(sanitize(`${'a'.repeat(100_000)}*`, { remove: /\*/g })).toBe('a'.repeat(100_000))
+      expect(RegExp.input).toBe('')
     })
   })
 
@@ -206,6 +230,23 @@ describe('separateWords()', () => {
 
     it('handles multiple leading/trailing separators', () => {
       expect(separateWords('  hello  ')).toEqual(['hello'])
+    })
+
+    it('handles Unicode whitespace, NUL boundaries, and mixed camelCase with later separators', () => {
+      expect(separateWords('foo\u00a0bar\u2003baz\ufeffqux')).toEqual(['foo', 'bar', 'baz', 'qux'])
+      expect(separateWords('fooBar\u00a0x')).toEqual(['fooBar', 'x'])
+      expect(separateWords('fooBar baz')).toEqual(['fooBar', 'baz'])
+      expect(separateWords('FOOBar baz')).toEqual(['FOOBar', 'baz'])
+      expect(separateWords('fooBar\u2003baz')).toEqual(['fooBar', 'baz'])
+      expect(separateWords('FOOBar\u2003baz')).toEqual(['FOOBar', 'baz'])
+      expect(separateWords('aB\0cD')).toEqual(['a', 'B', 'c', 'D'])
+      expect(separateWords('1ABc')).toEqual(['1', 'A', 'Bc'])
+      expect(separateWords('1a')).toEqual(['1', 'a'])
+      expect(separateWords('a1B')).toEqual(['a', '1', 'B'])
+      expect(separateWords('a_b/c\\d\te', ['.'])).toEqual(['a', 'b', 'c', 'd', 'e'])
+      expect(separateWords('a.b', new Set(['.']) as unknown as string[])).toEqual(['a.b'])
+      expect(separateWords(null as unknown as string)).toEqual([])
+      expect(() => separateWords(42 as unknown as string)).toThrow(TypeError)
     })
   })
 })
